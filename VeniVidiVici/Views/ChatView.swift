@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A conversation with one agent.
 struct ChatView: View {
@@ -9,10 +10,18 @@ struct ChatView: View {
     @EnvironmentObject private var store: AgentStore
     @EnvironmentObject private var navigation: Navigation
     @State private var draft = ""
+    @State private var attachments: [Attachment] = []
+    @State private var attachmentProblem = false
+    @State private var dropTargeted = false
+    @State private var showingHistory = false
+    @State private var showingWrites = false
     @FocusState private var composerFocused: Bool
 
-    private var messages: [ChatMessage] { store.messages(for: agent.id) }
+    private var conversation: Conversation { store.conversation(for: agent.id) }
+    private var messages: [ChatMessage] { conversation.messages }
+    /// The agent is busy, here or in another of its conversations.
     private var running: Bool { store.isRunning(agent.id) }
+    private var runningHere: Bool { store.isRunningHere(agent.id) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,11 +32,39 @@ struct ChatView: View {
                 welcome
             } else {
                 transcript
+                    .id(conversation.id)
             }
 
             composer
         }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                    .background(Theme.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(10)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+            for provider in providers {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in attach([url]) }
+                }
+            }
+            return true
+        }
         .onAppear { composerFocused = true }
+        #if DEBUG
+        .task {
+            // Opens a popover straight away, for checking the interface while developing.
+            guard let popover = UserDefaults.standard.string(forKey: "previewPopover") else { return }
+            try? await Task.sleep(for: .seconds(0.7))
+            showingHistory = popover == "history"
+            showingWrites = popover == "writes"
+        }
+        #endif
     }
 
     // MARK: Header
@@ -48,24 +85,63 @@ struct ChatView: View {
                             .lineLimit(1)
                     }
                     AgentBadges(agent: agent)
+                        .fixedSize()
                 }
             }
             Spacer(minLength: 10)
-            Button {
-                store.clearConversation(agent.id)
-            } label: {
-                Label(settings.t("New conversation", "Nova conversa"), systemImage: "arrow.counterclockwise")
-            }
-            .buttonStyle(SoftButtonStyle())
-            .disabled(messages.isEmpty)
-            .opacity(messages.isEmpty ? 0.4 : 1)
 
-            Button {
-                navigation.editing = agent
-            } label: {
-                Label(settings.t("Edit", "Editar"), systemImage: "slider.horizontal.3")
+            Group {
+                let writes = store.writes(for: agent.id)
+                if !writes.isEmpty {
+                    Button {
+                        showingWrites = true
+                    } label: {
+                        Label("\(writes.count)", systemImage: "brain.fill")
+                    }
+                    .buttonStyle(SoftButtonStyle(tint: Theme.pink))
+                    .help(settings.t("Notes this agent wrote in your brain", "Notas que este agent gravou no teu cérebro"))
+                    .accessibilityLabel(settings.t("Notes written: \(writes.count)", "Notas gravadas: \(writes.count)"))
+                    .popover(isPresented: $showingWrites, arrowEdge: .bottom) {
+                        WritesList(writes: writes)
+                    }
+                }
+
+                let history = store.history(for: agent.id)
+                Button {
+                    showingHistory = true
+                } label: {
+                    Label(settings.t("History", "Histórico"), systemImage: "clock.arrow.circlepath")
+                }
+                .buttonStyle(SoftButtonStyle())
+                .disabled(history.isEmpty)
+                .opacity(history.isEmpty ? 0.4 : 1)
+                .popover(isPresented: $showingHistory, arrowEdge: .bottom) {
+                    HistoryList(agent: agent, conversations: history, currentID: conversation.id) {
+                        showingHistory = false
+                    }
+                }
+
+                Button {
+                    store.startNewConversation(agent.id)
+                    composerFocused = true
+                } label: {
+                    Label(settings.t("New conversation", "Nova conversa"), systemImage: "plus.bubble.fill")
+                }
+                .buttonStyle(SoftButtonStyle())
+                .disabled(messages.isEmpty)
+                .opacity(messages.isEmpty ? 0.4 : 1)
+
+                Button {
+                    navigation.editing = agent
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .frame(height: 16)
+                }
+                .buttonStyle(SoftButtonStyle())
+                .help(settings.t("Edit \(agent.name)", "Editar \(agent.name)"))
+                .accessibilityLabel(settings.t("Edit \(agent.name)", "Editar \(agent.name)"))
             }
-            .buttonStyle(SoftButtonStyle())
+            .fixedSize()
         }
         .padding(.horizontal, 24)
         .padding(.top, 40)
@@ -82,7 +158,7 @@ struct ChatView: View {
                 AgentStage(hue: agent.hue, height: 170)
                     .frame(width: 300)
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                PixelAvatar(agent: agent, mood: running ? store.mood(for: agent.id) : .idle, size: 128)
+                PixelAvatar(agent: agent, mood: runningHere ? store.mood(for: agent.id) : .idle, size: 128)
                     .padding(.bottom, 14)
             }
             Text(settings.t("\(agent.name) is ready", "\(agent.name) está a postos"))
@@ -95,6 +171,9 @@ struct ChatView: View {
                 .foregroundStyle(Theme.muted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)
+            Text(settings.t("Drop a note or a PDF here to hand it over.", "Larga aqui uma nota ou um PDF para lho entregar."))
+                .font(Theme.label(10.5))
+                .foregroundStyle(Theme.muted.opacity(0.75))
             Spacer()
         }
         .frame(maxWidth: .infinity)
@@ -107,14 +186,15 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    ForEach(messages) { message in
-                        MessageRow(message: message, agent: agent)
+                    // The reply being prepared has no text yet: the thinking row stands in for it.
+                    ForEach(messages.filter { $0.role != .agent || !$0.text.isEmpty }) { message in
+                        MessageRow(message: message, agent: agent, isLast: message.id == messages.last?.id)
                             .transition(.asymmetric(
                                 insertion: .move(edge: .bottom).combined(with: .opacity),
                                 removal: .opacity
                             ))
                     }
-                    if let run = store.runs[agent.id], !run.hasText {
+                    if runningHere, let run = store.runs[agent.id], !run.hasText {
                         ThinkingRow(agent: agent, run: run)
                             .transition(.opacity)
                     }
@@ -137,41 +217,81 @@ struct ChatView: View {
 
     // MARK: Composer
 
-    private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            TextField(
-                settings.t("Message \(agent.name)…", "Mensagem para \(agent.name)…"),
-                text: $draft,
-                axis: .vertical
-            )
-            .textFieldStyle(.plain)
-            .font(Theme.body(14.5))
-            .lineLimit(1...8)
-            .focused($composerFocused)
-            .onSubmit(send)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .card(cornerRadius: 12)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Theme.accent.opacity(composerFocused ? 0.7 : 0), lineWidth: 1.5)
-            )
-            .animation(.easeOut(duration: 0.15), value: composerFocused)
+    private var canSend: Bool {
+        !running && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
-            if running {
-                Button {
-                    store.stop(agent.id)
-                } label: {
-                    Label(settings.t("Stop", "Parar"), systemImage: "stop.fill")
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if running, !runningHere {
+                Label(
+                    settings.t("\(agent.name) is busy in another conversation.", "\(agent.name) está a trabalhar noutra conversa."),
+                    systemImage: "bolt.fill"
+                )
+                .font(Theme.body(12))
+                .foregroundStyle(Theme.mint)
+            }
+            if !attachments.isEmpty || attachmentProblem {
+                FlowLayout(spacing: 6) {
+                    ForEach(attachments) { file in
+                        AttachmentChip(name: file.name, truncated: file.truncated) {
+                            attachments.removeAll { $0.id == file.id }
+                            attachmentProblem = false
+                        }
+                    }
+                    if attachmentProblem {
+                        Text(settings.t("Only text files and PDFs can be attached, five at most.", "Só dá para anexar ficheiros de texto e PDF, no máximo cinco."))
+                            .font(Theme.body(11.5))
+                            .foregroundStyle(Theme.gold)
+                            .padding(.vertical, 4)
+                    }
                 }
-                .buttonStyle(PixelButtonStyle(color: Theme.danger))
-            } else {
-                Button(action: send) {
-                    Label(settings.t("Send", "Enviar"), systemImage: "paperplane.fill")
+            }
+            HStack(alignment: .bottom, spacing: 10) {
+                Button(action: chooseFiles) {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 15, weight: .bold))
+                        .frame(width: 20, height: 22)
                 }
-                .buttonStyle(PixelButtonStyle())
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
+                .buttonStyle(SoftButtonStyle())
+                .help(settings.t("Attach notes or PDFs", "Anexar notas ou PDF"))
+                .accessibilityLabel(settings.t("Attach files", "Anexar ficheiros"))
+                .padding(.bottom, 3)
+
+                TextField(
+                    settings.t("Message \(agent.name)…", "Mensagem para \(agent.name)…"),
+                    text: $draft,
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .font(Theme.body(14.5))
+                .lineLimit(1...8)
+                .focused($composerFocused)
+                .onSubmit(send)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .card(cornerRadius: 12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Theme.accent.opacity(composerFocused ? 0.7 : 0), lineWidth: 1.5)
+                )
+                .animation(.easeOut(duration: 0.15), value: composerFocused)
+
+                if running {
+                    Button {
+                        store.stop(agent.id)
+                    } label: {
+                        Label(settings.t("Stop", "Parar"), systemImage: "stop.fill")
+                    }
+                    .buttonStyle(PixelButtonStyle(color: Theme.danger))
+                } else {
+                    Button(action: send) {
+                        Label(settings.t("Send", "Enviar"), systemImage: "paperplane.fill")
+                    }
+                    .buttonStyle(PixelButtonStyle())
+                    .disabled(!canSend)
+                    .opacity(canSend ? 1 : 0.45)
+                }
             }
         }
         .padding(.horizontal, 24)
@@ -181,20 +301,258 @@ struct ChatView: View {
         .frame(maxWidth: .infinity)
         .background(Theme.background.opacity(0.82))
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: running)
+        .animation(.easeOut(duration: 0.15), value: attachments)
     }
 
     private func send() {
-        guard !running else { return }
+        guard canSend else { return }
         let text = draft
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let files = attachments
         draft = ""
-        store.send(text, to: agent.id, config: settings.engineConfig)
+        attachments = []
+        attachmentProblem = false
+        store.send(text, attachments: files, to: agent.id, config: settings.engineConfig)
+    }
+
+    private func chooseFiles() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = settings.t("Attach", "Anexar")
+        if settings.vaultExists {
+            panel.directoryURL = URL(fileURLWithPath: settings.vaultPath)
+        }
+        if panel.runModal() == .OK {
+            attach(panel.urls)
+        }
+    }
+
+    /// Reads the files away from the main thread: a protected folder can make the read wait.
+    private func attach(_ urls: [URL]) {
+        Task {
+            let loaded = await Task.detached { urls.compactMap { Attachment.load($0) } }.value
+            let room = max(0, Attachment.maximumCount - attachments.count)
+            if loaded.count < urls.count || loaded.count > room { attachmentProblem = true }
+            attachments += loaded.prefix(room)
+        }
+    }
+}
+
+private struct AttachmentChip: View {
+    let name: String
+    let truncated: Bool
+    let remove: () -> Void
+    @EnvironmentObject private var settings: AppSettings
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "doc.text.fill").font(.system(size: 10, weight: .bold))
+            Text(name).font(Theme.label(10.5)).lineLimit(1).truncationMode(.middle)
+            if truncated {
+                Text(settings.t("first part only", "só o início"))
+                    .font(Theme.body(10.5))
+                    .foregroundStyle(Theme.gold)
+            }
+            Button(action: remove) {
+                Image(systemName: "xmark").font(.system(size: 8, weight: .heavy))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(settings.t("Remove \(name)", "Remover \(name)"))
+        }
+        .foregroundStyle(Theme.accent)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: 280)
+        .background(Theme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+/// A note of the brain that opens when clicked.
+private struct NoteChip: View {
+    let path: String
+    let symbol: String
+    let tint: Color
+    @EnvironmentObject private var settings: AppSettings
+
+    var body: some View {
+        Button {
+            BrainLink.open(path, vaultPath: settings.vaultPath)
+        } label: {
+            Chip(text: path, symbol: symbol, tint: tint)
+                .frame(maxWidth: 360, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .help(settings.t("Open \(path)", "Abrir \(path)"))
+    }
+}
+
+/// Past conversations with one agent.
+private struct HistoryList: View {
+    let agent: Agent
+    let conversations: [Conversation]
+    let currentID: UUID
+    let close: () -> Void
+
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var store: AgentStore
+    @State private var query = ""
+
+    private var shown: [Conversation] {
+        let needle = BrainVault.fold(query.trimmingCharacters(in: .whitespaces))
+        guard !needle.isEmpty else { return conversations }
+        return conversations.filter { conversation in
+            BrainVault.fold(conversation.title).contains(needle)
+                || conversation.messages.contains { BrainVault.fold($0.text).contains(needle) }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionLabel(text: settings.t("Conversations with \(agent.name)", "Conversas com \(agent.name)"))
+            TextField(settings.t("Search", "Procurar"), text: $query)
+                .textFieldStyle(.plain)
+                .font(Theme.body(13))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .card(cornerRadius: 8)
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    ForEach(shown) { conversation in
+                        HistoryRow(
+                            conversation: conversation,
+                            isCurrent: conversation.id == currentID,
+                            open: {
+                                store.selectConversation(conversation.id, agentID: agent.id)
+                                close()
+                            },
+                            delete: { store.deleteConversation(conversation.id, agentID: agent.id) }
+                        )
+                    }
+                    if shown.isEmpty {
+                        Text(settings.t("Nothing found.", "Nada encontrado."))
+                            .font(Theme.body(12.5))
+                            .foregroundStyle(Theme.muted)
+                            .padding(.vertical, 14)
+                    }
+                }
+            }
+            .frame(maxHeight: 330)
+        }
+        .padding(14)
+        .frame(width: 360)
+        .background(Theme.background)
+    }
+}
+
+private struct HistoryRow: View {
+    let conversation: Conversation
+    let isCurrent: Bool
+    let open: () -> Void
+    let delete: () -> Void
+
+    @EnvironmentObject private var settings: AppSettings
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(conversation.title.isEmpty ? settings.t("Conversation", "Conversa") : conversation.title)
+                        .font(Theme.body(13, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text(detail)
+                        .font(Theme.body(11))
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if hovering {
+                Button(action: delete) {
+                    Image(systemName: "trash").font(.system(size: 11, weight: .bold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.danger)
+                .help(settings.t("Delete this conversation", "Apagar esta conversa"))
+                .accessibilityLabel(settings.t("Delete this conversation", "Apagar esta conversa"))
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isCurrent ? Theme.accent.opacity(0.16) : hovering ? Theme.text.opacity(0.06) : .clear)
+        )
+        .onHover { hovering = $0 }
+    }
+
+    private var detail: String {
+        let when = conversation.updatedAt.formatted(
+            Date.RelativeFormatStyle(presentation: .named, locale: settings.language.locale)
+        )
+        let count = conversation.messages.filter { $0.role != .error }.count
+        let messages = count == 1
+            ? settings.t("1 message", "1 mensagem")
+            : settings.t("\(count) messages", "\(count) mensagens")
+        return "\(when) · \(messages)"
+    }
+}
+
+/// The notes an agent created or changed.
+private struct WritesList: View {
+    let writes: [BrainWrite]
+    @EnvironmentObject private var settings: AppSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionLabel(text: settings.t("Written in your brain", "Gravado no teu cérebro"))
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(writes) { write in
+                        Button {
+                            BrainLink.open(write.path, vaultPath: settings.vaultPath)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(write.path)
+                                    .font(Theme.label(11))
+                                    .foregroundStyle(Theme.text)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Text(write.date.formatted(
+                                    Date.FormatStyle(date: .abbreviated, time: .shortened, locale: settings.language.locale)
+                                ))
+                                .font(Theme.body(11))
+                                .foregroundStyle(Theme.muted)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .frame(maxHeight: 330)
+            Text(settings.t("Click a note to open it.", "Clica numa nota para a abrir."))
+                .font(Theme.body(11))
+                .foregroundStyle(Theme.muted)
+        }
+        .padding(14)
+        .frame(width: 380)
+        .background(Theme.background)
     }
 }
 
 private struct MessageRow: View {
     let message: ChatMessage
     let agent: Agent
+    let isLast: Bool
 
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var store: AgentStore
@@ -203,7 +561,7 @@ private struct MessageRow: View {
     @State private var saveFailed = false
 
     private var streaming: Bool {
-        store.isRunning(agent.id) && store.messages(for: agent.id).last?.id == message.id
+        isLast && store.isRunningHere(agent.id)
     }
 
     var body: some View {
@@ -211,14 +569,19 @@ private struct MessageRow: View {
         case .user:
             HStack {
                 Spacer(minLength: 80)
-                Text(message.text)
-                    .font(Theme.body(14))
-                    .lineSpacing(3)
-                    .foregroundStyle(Theme.onAccent)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                VStack(alignment: .trailing, spacing: 5) {
+                    Text(message.text)
+                        .font(Theme.body(14))
+                        .lineSpacing(3)
+                        .foregroundStyle(Theme.onAccent)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    ForEach(message.attachments ?? [], id: \.self) { name in
+                        Chip(text: name, symbol: "paperclip", tint: Theme.accent)
+                    }
+                }
             }
         case .agent:
             HStack(alignment: .top, spacing: 10) {
@@ -231,6 +594,7 @@ private struct MessageRow: View {
                         .padding(.vertical, 11)
                         .card(cornerRadius: 14)
                     if !streaming {
+                        notes
                         actions
                             .opacity(hovering || message.savedPath != nil || saveFailed ? 1 : 0)
                     }
@@ -243,6 +607,13 @@ private struct MessageRow: View {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
                 Text(message.text).textSelection(.enabled)
+                if isLast, !store.isRunning(agent.id) {
+                    Spacer(minLength: 8)
+                    Button(settings.t("Try again", "Tentar de novo")) {
+                        store.retry(agent.id, config: settings.engineConfig)
+                    }
+                    .buttonStyle(MiniButtonStyle())
+                }
             }
             .font(Theme.body(13))
             .foregroundStyle(Theme.danger)
@@ -250,6 +621,27 @@ private struct MessageRow: View {
             .padding(.vertical, 10)
             .background(Theme.danger.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .padding(.leading, 44)
+        }
+    }
+
+    /// The notes behind this reply: what was written, then what was read.
+    @ViewBuilder
+    private var notes: some View {
+        let written = message.written ?? []
+        let sources = message.sources ?? []
+        if !written.isEmpty || !sources.isEmpty {
+            FlowLayout(spacing: 5) {
+                ForEach(written, id: \.self) { path in
+                    NoteChip(path: path, symbol: "square.and.pencil", tint: Theme.pink)
+                }
+                ForEach(sources.prefix(6), id: \.self) { path in
+                    NoteChip(path: path, symbol: "doc.text.fill", tint: Theme.mint)
+                }
+                if sources.count > 6 {
+                    Chip(text: "+\(sources.count - 6)", tint: Theme.mint)
+                }
+            }
+            .padding(.leading, 2)
         }
     }
 
@@ -270,10 +662,7 @@ private struct MessageRow: View {
 
             if agent.brainAccess == .readWrite, settings.vaultExists {
                 if let path = message.savedPath {
-                    Label(path, systemImage: "checkmark.circle.fill")
-                        .font(Theme.label(10))
-                        .foregroundStyle(Theme.mint)
-                        .lineLimit(1)
+                    NoteChip(path: path, symbol: "checkmark.circle.fill", tint: Theme.mint)
                 } else {
                     Button {
                         let text = message.text

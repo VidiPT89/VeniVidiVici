@@ -6,6 +6,11 @@ struct VeniVidiViciApp: App {
     @StateObject private var store = AgentStore()
     @StateObject private var navigation = Navigation()
 
+    init() {
+        // A closed pipe to an engine must be an error to handle, not a reason to quit.
+        signal(SIGPIPE, SIG_IGN)
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -27,7 +32,25 @@ struct VeniVidiViciApp: App {
             CommandGroup(replacing: .newItem) {
                 Button(settings.t("New Agent", "Novo Agent")) { navigation.startNewAgent() }
                     .keyboardShortcut("n")
+                    .disabled(navigation.showingSplash || navigation.editing != nil || navigation.showingSettings)
+            }
+            CommandGroup(after: .newItem) {
+                Button(settings.t("New Conversation", "Nova Conversa")) {
+                    if let id = navigation.selectedAgentID { store.startNewConversation(id) }
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(navigation.showingSplash || navigation.selectedAgentID == nil)
+            }
+            CommandMenu(settings.t("Squad", "Esquadrão")) {
+                Button(settings.t("The Squad", "O Esquadrão")) { navigation.selectedAgentID = nil }
+                    .keyboardShortcut("0")
                     .disabled(navigation.showingSplash)
+                Divider()
+                ForEach(Array(store.agents.prefix(9).enumerated()), id: \.element.id) { index, agent in
+                    Button(agent.name) { navigation.selectedAgentID = agent.id }
+                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+                        .disabled(navigation.showingSplash)
+                }
             }
             CommandGroup(replacing: .appSettings) {
                 Button(settings.t("Settings…", "Definições…")) { navigation.showingSettings = true }
@@ -77,7 +100,8 @@ struct RootView: View {
 
 #if DEBUG
 /// Opens the app straight on one screen, for checking the interface while developing:
-/// `-preview squad|editor|settings|chat`, optionally with `-previewAgent 2 -previewMessage "..."`
+/// `-preview squad|editor|settings|chat`, optionally with `-previewAgent 2 -previewMessage "..."`,
+/// `-previewPopover history|writes` and `-previewBottom YES`,
 /// and `-dataFolder /path` to keep the real squad out of it.
 @MainActor
 enum Preview {
@@ -96,7 +120,8 @@ enum Preview {
         let defaults = UserDefaults.standard
         switch screen {
         case "editor":
-            navigation.editing = store.agents.first
+            let index = defaults.integer(forKey: "previewAgent")
+            navigation.editing = (store.agents.indices.contains(index) ? store.agents[index] : store.agents.first)
                 ?? AgentTemplate.all[0].makeAgent(language: settings.language, existingFolders: [])
         case "settings":
             navigation.showingSettings = true
@@ -106,7 +131,10 @@ enum Preview {
             let id = store.agents[index].id
             navigation.selectedAgentID = id
             if let message = defaults.string(forKey: "previewMessage") {
-                store.send(message, to: id, config: settings.engineConfig)
+                let files = defaults.string(forKey: "previewAttach")
+                    .flatMap { Attachment.load(URL(fileURLWithPath: $0)) }
+                    .map { [$0] } ?? []
+                store.send(message, attachments: files, to: id, config: settings.engineConfig)
             }
         default:
             break

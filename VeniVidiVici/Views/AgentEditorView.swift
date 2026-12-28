@@ -31,6 +31,9 @@ struct AgentEditorView: View {
                 ScrollView {
                     form.padding(24)
                 }
+                #if DEBUG
+                .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "previewBottom") ? .bottom : .top)
+                #endif
             }
             Rectangle().fill(Theme.border).frame(height: 1)
             footer
@@ -210,7 +213,56 @@ struct AgentEditorView: View {
                     }
                 }
             }
+
+            field(settings.t("Daily routine", "Rotina diária"), hint: settings.t("Something it does by itself, once a day.", "Algo que faz sozinho, uma vez por dia.")) {
+                routineEditor
+            }
         }
+    }
+
+    private var routine: Binding<Routine> {
+        Binding(get: { agent.routine ?? Routine() }, set: { agent.routine = $0 })
+    }
+
+    private var routineEditor: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Toggle(settings.t("On", "Ligada"), isOn: routine.enabled)
+                    .toggleStyle(.switch)
+                    .font(Theme.body(12.5, weight: .semibold))
+                if routine.wrappedValue.enabled {
+                    Text(settings.t("at", "às")).font(Theme.body(12.5)).foregroundStyle(Theme.muted)
+                    Picker(settings.t("Hour", "Hora"), selection: routine.hour) {
+                        ForEach(0..<24, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+                    }
+                    .labelsHidden()
+                    .frame(width: 66)
+                    Text(":").font(Theme.body(13, weight: .bold)).foregroundStyle(Theme.muted)
+                    Picker(settings.t("Minute", "Minuto"), selection: routine.minute) {
+                        ForEach(Array(stride(from: 0, to: 60, by: 5)), id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+                    }
+                    .labelsHidden()
+                    .frame(width: 66)
+                }
+            }
+            if routine.wrappedValue.enabled {
+                TextEditor(text: routine.prompt)
+                    .font(Theme.body(13.5))
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .frame(height: 70)
+                    .card(cornerRadius: 10)
+                    .accessibilityLabel(settings.t("What to do every day", "O que fazer todos os dias"))
+                Text(settings.t(
+                    "Write what it should do every day. It runs in a conversation of its own, at that time or as soon as you open the app afterwards. The app has to be open.",
+                    "Escreve o que deve fazer todos os dias. Corre numa conversa própria, a essa hora ou logo que abras a app depois dela. A app tem de estar aberta."
+                ))
+                .font(Theme.body(12))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: routine.wrappedValue.enabled)
     }
 
     @ViewBuilder
@@ -266,7 +318,7 @@ struct AgentEditorView: View {
         case (.read, .ollama):
             return settings.t("The app finds the notes that match each question and hands them to the model. Cannot change anything.", "A app encontra as notas que batem com cada pergunta e entrega-as ao modelo. Não pode alterar nada.")
         case (.readWrite, .claude):
-            return settings.t("Also creates and updates notes, following your vault's rules. It never deletes, moves or sends anything.", "Também cria e atualiza notas, seguindo as regras do teu vault. Nunca apaga, move ou envia nada.")
+            return settings.t("Also creates and updates notes, following your vault's rules. It never deletes, moves or sends anything.", "Também cria e atualiza notas, seguindo as regras do teu cérebro. Nunca apaga, move ou envia nada.")
         case (.readWrite, .ollama):
             return settings.t("Reads like above. Writing is in your hands: each answer gets a Save to brain button that files it in inbox/.", "Lê como acima. Gravar fica nas tuas mãos: cada resposta ganha um botão Guardar no cérebro, que a arquiva em inbox/.")
         }
@@ -303,6 +355,10 @@ struct AgentEditorView: View {
                 .keyboardShortcut(.cancelAction)
             Button {
                 var saved = agent
+                if let routine = saved.routine, routine.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    // A routine with nothing to do is the same as no routine.
+                    saved.routine = nil
+                }
                 saved.name = saved.name.trimmingCharacters(in: .whitespaces)
                 saved.role = saved.role.trimmingCharacters(in: .whitespaces)
                 store.save(saved)
@@ -367,6 +423,11 @@ struct AgentEditorView: View {
         case .alien: return settings.t("Alien", "Extraterrestre")
         case .mushroom: return settings.t("Mushroom", "Cogumelo")
         case .wizard: return settings.t("Wizard", "Feiticeiro")
+        case .frog: return settings.t("Frog", "Sapo")
+        case .octopus: return settings.t("Octopus", "Polvo")
+        case .bear: return settings.t("Bear", "Urso")
+        case .penguin: return settings.t("Penguin", "Pinguim")
+        case .bunny: return settings.t("Bunny", "Coelho")
         }
     }
 }

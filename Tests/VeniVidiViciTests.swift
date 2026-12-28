@@ -69,7 +69,7 @@ final class ClaudeEngineTests: XCTestCase {
 
     func testVaultMachineryIsProtected() {
         let rules = ClaudeEngine.protectionSettings(vaultPath: "/tmp/vvv-vault")
-        for expected in ["/.brain/**)", "/.obsidian/**)", "/.git/**)", "/CLAUDE.md)", "/**/*.sh)", "/**/*.py)"] {
+        for expected in ["/.brain/**)", "/.obsidian/**)", "/.git/**)", "/CLAUDE.md)", "/**/*.sh)", "/**/*.py)", "/**/*.zsh)", "/**/Makefile)", "Read(//tmp/vvv-vault/.*)", "Edit(//tmp/vvv-vault/.*)"] {
             XCTAssertTrue(rules.contains(expected), expected)
         }
         XCTAssertTrue(ClaudeEngine.arguments(for: request(.read), newSessionID: "abc").contains("--settings"))
@@ -105,6 +105,22 @@ final class ClaudeEngineTests: XCTestCase {
         XCTAssertNil(parser.failure)
     }
 
+    func testAWriteOnlyCountsOnceTheVaultAcceptedIt() {
+        var parser = ClaudeStreamParser()
+        let calls = #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"/v/inbox/a.md"}},{"type":"tool_use","id":"t2","name":"Edit","input":{"file_path":"/v/CLAUDE.md"}},{"type":"tool_use","id":"t3","name":"Read","input":{"file_path":"/v/b.md"}}]}}"#
+        XCTAssertEqual(parser.parse(line: calls).count, 3)
+        let answers = #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"File created"},{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"denied"},{"type":"tool_result","tool_use_id":"t3","content":"text"}]}}"#
+        XCTAssertEqual(parser.parse(line: answers), [.wrote("/v/inbox/a.md")])
+        XCTAssertEqual(parser.parse(line: answers), [])
+    }
+
+    func testOnlyALostSessionStartsOver() {
+        XCTAssertTrue(EngineError.failed("No conversation found with session ID: abc").isLostSession)
+        XCTAssertFalse(EngineError.failed("Usage limit reached").isLostSession)
+        XCTAssertFalse(EngineError.stopped.isLostSession)
+        XCTAssertEqual(EngineError.claudeMissing.text(.pt), "O Claude Code não foi encontrado neste Mac.")
+    }
+
     func testParserFallsBackToTheResultAndReportsErrors() {
         var quiet = ClaudeStreamParser()
         XCTAssertEqual(quiet.parse(line: #"{"type":"result","is_error":false,"result":"Done"}"#), [.text("Done")])
@@ -120,6 +136,22 @@ final class OllamaEngineTests: XCTestCase {
         XCTAssertEqual(OllamaEngine.parse(line: #"{"message":{"role":"assistant","content":"Hi"},"done":false}"#), .text("Hi"))
         XCTAssertEqual(OllamaEngine.parse(line: #"{"message":{"content":""},"done":true}"#), .nothing)
         XCTAssertEqual(OllamaEngine.parse(line: #"{"error":"model not found"}"#), .failure("model not found"))
+    }
+
+    func testOlderAttachmentsAreNotSentAgainAndLongPromptsGetMoreRoom() {
+        var agent = Agent.blank()
+        agent.brainAccess = .none
+        var earlier = ChatMessage(role: .user, text: "Summarise")
+        earlier.attachments = ["a.md"]
+        earlier.attachmentText = String(repeating: "x", count: 30_000)
+        let config = EngineConfig(vaultPath: nil, claudePath: nil, ollamaURL: "", language: .en)
+        let request = EngineRequest(agent: agent, userText: "And now?", history: [earlier], sessionID: nil, config: config)
+        let messages = OllamaEngine.messages(for: request, excerpts: [])
+        XCTAssertEqual(messages[1]["content"], "Summarise\n[attached earlier: a.md]")
+        XCTAssertEqual(OllamaEngine.contextSize(for: messages), 8_192)
+        XCTAssertEqual(OllamaEngine.contextSize(for: [["content": earlier.fullText]]), 16_384)
+        XCTAssertTrue(OllamaEngine.isEmbedding("bge-m3:latest"))
+        XCTAssertFalse(OllamaEngine.isEmbedding("gemma4:12b"))
     }
 
     func testEmbeddingModelsAreNotOffered() {
@@ -228,6 +260,320 @@ final class MarkdownTests: XCTestCase {
 
     func testUnfinishedCodeBlockStillShowsWhileStreaming() {
         XCTAssertEqual(MarkdownBlock.parse("```\nhalf"), [.code("half")])
+    }
+}
+
+final class SemanticSearchTests: XCTestCase {
+    private func candidate(_ path: String, score: Int) -> BrainVault.Candidate {
+        BrainVault.Candidate(excerpt: BrainVault.Excerpt(path: path, text: path), score: score)
+    }
+
+    func testCosine() {
+        XCTAssertEqual(BrainVault.cosine([1, 0], [1, 0]), 1, accuracy: 0.0001)
+        XCTAssertEqual(BrainVault.cosine([1, 0], [0, 1]), 0, accuracy: 0.0001)
+        XCTAssertEqual(BrainVault.cosine([1, 0], [1]), 0)
+        XCTAssertEqual(BrainVault.cosine([0, 0], [1, 1]), 0)
+    }
+
+    func testMeaningBeatsSharedWords() {
+        let candidates = [candidate("words.md", score: 9), candidate("meaning.md", score: 2)]
+        let ranked = BrainVault.rerank(candidates, vectors: [[1, 0], [0.2, 1], [1, 0.1]], limit: 1)
+        XCTAssertEqual(ranked.map(\.path), ["meaning.md"])
+    }
+
+    func testWithoutVectorsTheWordOrderIsKept() {
+        let candidates = [candidate("a.md", score: 9), candidate("b.md", score: 2)]
+        XCTAssertEqual(BrainVault.rerank(candidates, vectors: [[1, 0]], limit: 5).map(\.path), ["a.md", "b.md"])
+    }
+
+    func testEmbeddingAnswers() {
+        let data = Data(#"{"embeddings":[[0.5,1],[2,3]]}"#.utf8)
+        XCTAssertEqual(OllamaEngine.parseEmbeddings(data, expected: 2), [[0.5, 1], [2, 3]])
+        XCTAssertNil(OllamaEngine.parseEmbeddings(data, expected: 3))
+        XCTAssertNil(OllamaEngine.parseEmbeddings(Data(#"{"error":"no"}"#.utf8), expected: 1))
+        let tags = Data(#"{"models":[{"name":"gemma:latest"},{"name":"nomic-embed-text:latest"}]}"#.utf8)
+        XCTAssertEqual(OllamaEngine.parseEmbeddingModel(tags), "nomic-embed-text:latest")
+        XCTAssertNil(OllamaEngine.parseEmbeddingModel(Data(#"{"models":[{"name":"gemma:latest"}]}"#.utf8)))
+    }
+
+    func testPathsAreSeenFromTheVault() {
+        XCTAssertEqual(BrainVault.relativePath("/v/brain/inbox/a.md", vaultPath: "/v/brain"), "inbox/a.md")
+        XCTAssertEqual(BrainVault.relativePath("inbox/a.md", vaultPath: "/v/brain"), "inbox/a.md")
+        XCTAssertNil(BrainVault.relativePath("/v/brain-other/a.md", vaultPath: "/v/brain"))
+        XCTAssertNil(BrainVault.relativePath("../a.md", vaultPath: "/v/brain"))
+        XCTAssertNil(BrainVault.relativePath("/v/brain/a.md", vaultPath: nil))
+    }
+}
+
+final class AttachmentTests: XCTestCase {
+    func testTextFilesAreHandedOverAndLongOnesAreCut() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-files-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let note = folder.appendingPathComponent("nota.md")
+        try "Olá mundo".write(to: note, atomically: true, encoding: .utf8)
+        let image = folder.appendingPathComponent("foto.png")
+        try Data([0x89, 0x50, 0x4E, 0x47, 0xFF, 0xFE]).write(to: image)
+
+        let whole = try XCTUnwrap(Attachment.load(note))
+        XCTAssertEqual(whole.text, "Olá mundo")
+        XCTAssertFalse(whole.truncated)
+        let cut = try XCTUnwrap(Attachment.load(note, limit: 3))
+        XCTAssertEqual(cut.text, "Olá")
+        XCTAssertTrue(cut.truncated)
+        XCTAssertNil(Attachment.load(image))
+        XCTAssertNil(Attachment.load(folder))
+
+        let block = Attachment.block(for: [whole, cut])
+        XCTAssertTrue(block.contains("<attached_file name=\"nota.md\">\nOlá mundo\n</attached_file>"))
+        XCTAssertTrue(block.contains("truncated=\"true\""))
+    }
+
+    func testTheEngineGetsTheFilesBeforeTheMessage() {
+        var message = ChatMessage(role: .user, text: "Resume isto")
+        XCTAssertEqual(message.fullText, "Resume isto")
+        message.attachmentText = "<attached_file name=\"a.md\">\nx\n</attached_file>"
+        XCTAssertTrue(message.fullText.hasSuffix("\n\nResume isto"))
+        XCTAssertTrue(PromptBuilder.transcript([message]).contains("attached_file"))
+    }
+}
+
+final class RoutineTests: XCTestCase {
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Lisbon")!
+        return calendar
+    }
+
+    private func date(_ day: Int, _ hour: Int, _ minute: Int) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+    }
+
+    func testRunsOnceADayAfterItsTime() {
+        var routine = Routine(enabled: true, hour: 21, minute: 30, prompt: "Fecha o dia")
+        XCTAssertFalse(routine.isDue(now: date(28, 21, 29), calendar: calendar))
+        XCTAssertTrue(routine.isDue(now: date(28, 21, 30), calendar: calendar))
+        routine.lastRun = date(28, 21, 30)
+        XCTAssertFalse(routine.isDue(now: date(28, 23, 0), calendar: calendar))
+        XCTAssertFalse(routine.isDue(now: date(29, 9, 0), calendar: calendar))
+        XCTAssertTrue(routine.isDue(now: date(29, 22, 0), calendar: calendar))
+    }
+
+    func testNeedsToBeOnAndHaveSomethingToDo() {
+        XCTAssertFalse(Routine(enabled: false, hour: 0, minute: 0, prompt: "x").isDue(now: date(28, 12, 0), calendar: calendar))
+        XCTAssertFalse(Routine(enabled: true, hour: 0, minute: 0, prompt: "  ").isDue(now: date(28, 12, 0), calendar: calendar))
+    }
+}
+
+@MainActor
+final class ConversationTests: XCTestCase {
+    private var folder: URL!
+    private let config = EngineConfig(vaultPath: nil, claudePath: nil, ollamaURL: "http://localhost:1", language: .en)
+
+    override func setUp() async throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-store-" + UUID().uuidString)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func hired(_ store: AgentStore, routine: Routine? = nil) -> Agent {
+        var agent = Agent.blank()
+        agent.name = "Scout"
+        agent.engine = .claude
+        agent.routine = routine
+        store.save(agent)
+        return agent
+    }
+
+    private func waitUntilIdle(_ store: AgentStore, _ id: UUID) async throws {
+        for _ in 0..<200 where store.isRunning(id) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(store.isRunning(id))
+    }
+
+    func testEachConversationIsKeptAndCanBeReopened() async throws {
+        let store = AgentStore(folder: folder)
+        let agent = hired(store)
+        store.send("First question\nwith a second line", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        // Without Claude Code the reply is an error, which is still a conversation worth keeping.
+        XCTAssertEqual(store.messages(for: agent.id).map(\.role), [.user, .error])
+        XCTAssertEqual(store.conversation(for: agent.id).title, "First question")
+        let first = store.conversation(for: agent.id).id
+
+        store.startNewConversation(agent.id)
+        XCTAssertTrue(store.messages(for: agent.id).isEmpty)
+        store.startNewConversation(agent.id)
+        store.send("Second question", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.history(for: agent.id).count, 2)
+
+        let reopened = AgentStore(folder: folder)
+        XCTAssertEqual(reopened.history(for: agent.id).count, 2)
+        XCTAssertEqual(reopened.conversation(for: agent.id).title, "Second question")
+        reopened.selectConversation(first, agentID: agent.id)
+        XCTAssertEqual(reopened.messages(for: agent.id).first?.text, "First question\nwith a second line")
+
+        reopened.deleteConversation(first, agentID: agent.id)
+        XCTAssertEqual(reopened.history(for: agent.id).map(\.title), ["Second question"])
+        XCTAssertEqual(reopened.conversation(for: agent.id).title, "Second question")
+        XCTAssertEqual(AgentStore(folder: folder).history(for: agent.id).count, 1)
+    }
+
+    func testTryingAgainDoesNotRepeatTheQuestion() async throws {
+        let store = AgentStore(folder: folder)
+        let agent = hired(store)
+        store.send("Hello", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        store.retry(agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.messages(for: agent.id).map(\.role), [.user, .error])
+    }
+
+    func testRepliesOffScreenAreMarkedUnread() async throws {
+        let store = AgentStore(folder: folder)
+        let agent = hired(store)
+        store.send("Hello", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertTrue(store.unread.contains(agent.id))
+        store.visibleAgentID = agent.id
+        XCTAssertFalse(store.unread.contains(agent.id))
+        store.send("Again", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertFalse(store.unread.contains(agent.id))
+    }
+
+    func testARoutineRunsOnceInItsOwnConversation() async throws {
+        let store = AgentStore(folder: folder)
+        let agent = hired(store, routine: Routine(enabled: true, hour: 0, minute: 0, prompt: "Close the day"))
+        store.send("Something else", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+
+        let now = Date()
+        store.runDueRoutines(now: now, config: config) { _ in "Routine today" }
+        try await waitUntilIdle(store, agent.id)
+        store.runDueRoutines(now: now.addingTimeInterval(60), config: config) { _ in "Routine again" }
+        try await waitUntilIdle(store, agent.id)
+
+        XCTAssertEqual(Set(store.history(for: agent.id).map(\.title)), ["Something else", "Routine today"])
+        XCTAssertEqual(store.conversation(for: agent.id).messages.first?.text, "Close the day")
+        XCTAssertNotNil(AgentStore(folder: folder).agents.first?.routine?.lastRun)
+    }
+
+    func testTheFirstVersionsConversationIsBroughtAlong() throws {
+        let store = AgentStore(folder: folder)
+        let agent = hired(store)
+        let old = folder.appendingPathComponent("conversations")
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        let saved = #"{"messages":[{"date":"2026-12-28T10:00:00Z","id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","role":"user","text":"Old question"}],"sessionID":"abc"}"#
+        try saved.write(to: old.appendingPathComponent(agent.id.uuidString + ".json"), atomically: true, encoding: .utf8)
+
+        let reopened = AgentStore(folder: folder)
+        XCTAssertEqual(reopened.messages(for: agent.id).map(\.text), ["Old question"])
+        XCTAssertEqual(reopened.conversation(for: agent.id).title, "Old question")
+        XCTAssertEqual(reopened.conversation(for: agent.id).sessionID, "abc")
+    }
+
+    func testWritesAreListedAcrossConversations() throws {
+        let store = AgentStore(folder: folder)
+        let agent = hired(store)
+        let threads = folder.appendingPathComponent("threads")
+        try FileManager.default.createDirectory(at: threads, withIntermediateDirectories: true)
+        let saved = """
+        {"conversations":[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","title":"T","createdAt":"2026-12-28T10:00:00Z","updatedAt":"2026-12-28T10:00:00Z","messages":[
+        {"date":"2026-12-28T10:00:00Z","id":"7F9619FF-8B86-D011-B42D-00C04FC964FF","role":"agent","text":"Done","written":["inbox/a.md"],"sources":["deals/b.md"]},
+        {"date":"2026-12-28T11:00:00Z","id":"8F9619FF-8B86-D011-B42D-00C04FC964FF","role":"agent","text":"Saved","savedPath":"inbox/c.md"}]}]}
+        """
+        try saved.write(to: threads.appendingPathComponent(agent.id.uuidString + ".json"), atomically: true, encoding: .utf8)
+        let reopened = AgentStore(folder: folder)
+        XCTAssertEqual(reopened.writes(for: agent.id).map(\.path), ["inbox/c.md", "inbox/a.md"])
+    }
+
+    func testAgentsCanBeCopiedExportedAndImported() throws {
+        let store = AgentStore(folder: folder)
+        var agent = Agent.blank()
+        agent.name = "Scout"
+        agent.species = .penguin
+        agent.routine = Routine(enabled: true, hour: 8, minute: 15, prompt: "Plan", lastRun: Date())
+        store.save(agent)
+
+        let copy = store.duplicate(agent, suffix: "copy")
+        XCTAssertEqual(copy.name, "Scout copy")
+        XCTAssertNotEqual(copy.id, agent.id)
+        XCTAssertEqual(copy.routine?.enabled, false)
+
+        let data = try XCTUnwrap(store.exportData(for: agent))
+        let imported = try XCTUnwrap(store.importAgent(from: data))
+        XCTAssertNotEqual(imported.id, agent.id)
+        XCTAssertEqual(imported.species, .penguin)
+        XCTAssertEqual(imported.routine?.prompt, "Plan")
+        XCTAssertEqual(imported.routine?.enabled, false, "an imported agent never starts working by itself")
+        XCTAssertNil(imported.routine?.lastRun)
+        XCTAssertNil(store.importAgent(from: Data("{}".utf8)))
+        XCTAssertEqual(store.agents.count, 3)
+    }
+
+    func testImportedFocusFoldersStayInsideTheVault() throws {
+        let store = AgentStore(folder: folder)
+        var agent = Agent.blank()
+        agent.name = "Sneaky"
+        agent.folders = ["deals", "../..", ".brain", "a/b", ""]
+        let data = try XCTUnwrap(store.exportData(for: agent))
+        XCTAssertEqual(store.importAgent(from: data)?.folders, ["deals"])
+    }
+
+    func testSavingFromTheEditorDoesNotMakeARoutineRunTwice() async throws {
+        let store = AgentStore(folder: folder)
+        let agent = hired(store, routine: Routine(enabled: true, hour: 0, minute: 0, prompt: "Close the day"))
+        let now = Date()
+        store.runDueRoutines(now: now, config: config) { _ in "Routine" }
+        try await waitUntilIdle(store, agent.id)
+        // The editor still holds the copy from before the routine ran.
+        var edited = agent
+        edited.hue = 0.9
+        store.save(edited)
+        XCTAssertEqual(store.agents.first?.routine?.lastRun, now)
+        store.runDueRoutines(now: now.addingTimeInterval(60), config: config) { _ in "Again" }
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.history(for: agent.id).map(\.title), ["Routine"])
+    }
+
+    func testARoutineDoesNotTakeOverTheConversationOnScreen() async throws {
+        let store = AgentStore(folder: folder)
+        let agent = hired(store, routine: Routine(enabled: true, hour: 0, minute: 0, prompt: "Close the day"))
+        store.send("My question", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        store.visibleAgentID = agent.id
+        store.runDueRoutines(config: config) { _ in "Routine" }
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.conversation(for: agent.id).title, "My question")
+        XCTAssertTrue(store.unread.contains(agent.id))
+        let routine = try XCTUnwrap(store.history(for: agent.id).first { $0.title == "Routine" })
+        store.selectConversation(routine.id, agentID: agent.id)
+        XCTAssertFalse(store.unread.contains(agent.id))
+    }
+
+    func testAnEmptyNewConversationIsWhatReopens() async throws {
+        let store = AgentStore(folder: folder)
+        let agent = hired(store)
+        store.send("Hello", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        store.startNewConversation(agent.id)
+        let reopened = AgentStore(folder: folder)
+        XCTAssertTrue(reopened.messages(for: agent.id).isEmpty)
+        XCTAssertEqual(reopened.history(for: agent.id).count, 1)
+    }
+
+    func testAnAgentSavedByTheFirstVersionStillOpens() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let saved = #"[{"accentHue":0.5,"brainAccess":"read","createdAt":"2026-12-28T10:00:00Z","engine":"claude","folders":[],"hue":0.1,"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","instructions":"","model":"","name":"Old","role":"","species":"cat"}]"#
+        try saved.write(to: folder.appendingPathComponent("agents.json"), atomically: true, encoding: .utf8)
+        let store = AgentStore(folder: folder)
+        XCTAssertEqual(store.agents.map(\.name), ["Old"])
+        XCTAssertNil(store.agents.first?.routine)
     }
 }
 

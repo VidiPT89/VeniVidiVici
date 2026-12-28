@@ -23,6 +23,7 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 }
 
 /// User preferences. Everything here is persisted in UserDefaults.
+@MainActor
 final class AppSettings: ObservableObject {
     private let defaults: UserDefaults
 

@@ -27,6 +27,11 @@ struct SpriteTemplate {
         case .alien: return alien
         case .mushroom: return mushroom
         case .wizard: return wizard
+        case .frog: return frog
+        case .octopus: return octopus
+        case .bear: return bear
+        case .penguin: return penguin
+        case .bunny: return bunny
         }
     }
 
@@ -157,6 +162,101 @@ struct SpriteTemplate {
         "..OBeeBBBBeeBO..",
         "..OBeeBBBBeeBO..",
         "..OBBBBmmBBBBO..",
+        "..OSBBBBBBBBSO..",
+        "..OOOOOOOOOOOO..",
+        "...LL......RR...",
+        "...LL......RR...",
+    ])
+
+    static let frog = SpriteTemplate([
+        "................",
+        "..OOOO....OOOO..",
+        ".OBBBBO..OBBBBO.",
+        ".OBeeBOOOOBeeBO.",
+        ".OBeeBBBBBBeeBO.",
+        ".OBBBBBBBBBBBBO.",
+        "OBBHHBBBBBBBBBBO",
+        "OBBHBBBBBBBBBBBO",
+        "OBBBmmmmmmmmBBBO",
+        "OBBBBBBBBBBBBBBO",
+        ".OBBAAAAAAAABBO.",
+        ".OSBAAAAAAAABSO.",
+        "..OSSSSSSSSSSO..",
+        "...OOOOOOOOOO...",
+        "..LLL......RRR..",
+        "..LLL......RRR..",
+    ])
+
+    static let octopus = SpriteTemplate([
+        "................",
+        "....OOOOOOOO....",
+        "..OOBBBBBBBBOO..",
+        ".OBBHHBBBBBBBBO.",
+        ".OBHHBBBBBBBBBO.",
+        ".OBBBBBBBBBBBBO.",
+        ".OBBeeBBBBeeBBO.",
+        ".OBBeeBBBBeeBBO.",
+        ".OBBBBBBBBBBBBO.",
+        ".OBBBBBmmBBBBBO.",
+        ".OSBBBBBBBBBBSO.",
+        "..OSSSSSSSSSSO..",
+        ".OBBOBBOOBBOBBO.",
+        ".OBAOBAOOABOABO.",
+        ".OOOOOOOOOOOOOO.",
+        "................",
+    ])
+
+    static let bear = SpriteTemplate([
+        ".OOO........OOO.",
+        "OBABO......OBABO",
+        "OBBBOOOOOOOOBBBO",
+        ".OBBBBBBBBBBBBO.",
+        ".OBHHBBBBBBBBBO.",
+        ".OBeeBBBBBBeeBO.",
+        ".OBeeBBBBBBeeBO.",
+        ".OBBBBAAAABBBBO.",
+        ".OBBBBAmmABBBBO.",
+        ".OBBBBAAAABBBBO.",
+        "..OBBBBBBBBBBO..",
+        "..OSBBBBBBBBSO..",
+        "..OSSSSSSSSSSO..",
+        "..OOOOOOOOOOOO..",
+        "...LL......RR...",
+        "...LL......RR...",
+    ])
+
+    static let penguin = SpriteTemplate([
+        "................",
+        "....OOOOOOOO....",
+        "...OBBBBBBBBO...",
+        "..OBHHBBBBBBBO..",
+        "..OBeeBBBBeeBO..",
+        "..OBeeBBBBeeBO..",
+        "..OBBBAAAABBBO..",
+        ".OOBBHHmmHHBBOO.",
+        "OSOBHHHHHHHHBOSO",
+        "OSOBHHHHHHHHBOSO",
+        "OSOBHHHHHHHHBOSO",
+        ".OOBHHHHHHHHBOO.",
+        "..OSBHHHHHHBSO..",
+        "..OOOOOOOOOOOO..",
+        "...LLL....RRR...",
+        "...LLL....RRR...",
+    ])
+
+    static let bunny = SpriteTemplate([
+        "...OO......OO...",
+        "..OBBO....OBBO..",
+        "..OBAO....OBAO..",
+        "..OBAO....OBAO..",
+        "..OBBOOOOOOBBO..",
+        ".OBBBBBBBBBBBBO.",
+        ".OBHHBBBBBBBBBO.",
+        ".OBeeBBBBBBeeBO.",
+        ".OBeeBBBBBBeeBO.",
+        ".OBBBBBAABBBBBO.",
+        ".OBBBBBmmBBBBBO.",
+        "..OBBBBBBBBBBO..",
         "..OSBBBBBBBBSO..",
         "..OOOOOOOOOOOO..",
         "...LL......RR...",

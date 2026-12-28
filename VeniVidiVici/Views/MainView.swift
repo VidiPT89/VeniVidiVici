@@ -29,6 +29,15 @@ struct MainView: View {
         }
         .ignoresSafeArea()
         .animation(.spring(response: 0.42, dampingFraction: 0.86), value: navigation.selectedAgentID)
+        .onAppear { store.visibleAgentID = navigation.selectedAgentID }
+        .onChange(of: navigation.selectedAgentID) { store.visibleAgentID = navigation.selectedAgentID }
+        .task {
+            // Looks every half minute for daily routines whose time has come.
+            while !Task.isCancelled {
+                runRoutines()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
         .sheet(item: $navigation.editing) { agent in
             AgentEditorView(agent: agent, isNew: store.agent(agent.id) == nil)
         }
@@ -40,16 +49,27 @@ struct MainView: View {
             isPresented: Binding(get: { navigation.deleting != nil }, set: { if !$0 { navigation.deleting = nil } }),
             presenting: navigation.deleting
         ) { agent in
-            Button(settings.t("Delete agent and conversation", "Apagar agent e conversa"), role: .destructive) {
+            Button(settings.t("Delete agent and conversations", "Apagar agent e conversas"), role: .destructive) {
                 if navigation.selectedAgentID == agent.id { navigation.selectedAgentID = nil }
                 store.delete(agent)
             }
             Button(settings.t("Cancel", "Cancelar"), role: .cancel) {}
         } message: { _ in
             Text(settings.t(
-                "The agent and its conversation are removed from this app. Notes in your Second Brain stay untouched.",
-                "O agent e a conversa são removidos desta app. As notas do teu Segundo Cérebro ficam intactas."
+                "The agent and its conversations are removed from this app. Notes in your Second Brain stay untouched.",
+                "O agent e as conversas são removidos desta app. As notas do teu Segundo Cérebro ficam intactas."
             ))
+        }
+    }
+}
+
+extension MainView {
+    /// Starts the daily routines whose time has come.
+    func runRoutines() {
+        let prefix = settings.t("Routine", "Rotina")
+        let locale = settings.language.locale
+        store.runDueRoutines(config: settings.engineConfig) { date in
+            prefix + " · " + date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale))
         }
     }
 }
@@ -120,11 +140,14 @@ private struct Sidebar: View {
                                 }
                             }
                             Spacer(minLength: 0)
+                            if store.unread.contains(agent.id) {
+                                Rectangle()
+                                    .fill(Theme.gold)
+                                    .frame(width: 7, height: 7)
+                                    .accessibilityLabel(settings.t("New reply", "Resposta nova"))
+                            }
                         }
-                        .contextMenu {
-                            Button(settings.t("Edit", "Editar")) { navigation.editing = agent }
-                            Button(settings.t("Delete", "Apagar"), role: .destructive) { navigation.deleting = agent }
-                        }
+                        .contextMenu { AgentMenu(agent: agent) }
                     }
                 }
                 .padding(.horizontal, 10)

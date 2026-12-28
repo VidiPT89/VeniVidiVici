@@ -1,7 +1,7 @@
 import Foundation
 
 enum Species: String, Codable, CaseIterable, Identifiable {
-    case blob, robot, ghost, cat, alien, mushroom, wizard
+    case blob, robot, ghost, cat, alien, mushroom, wizard, frog, octopus, bear, penguin, bunny
     var id: String { rawValue }
 }
 
@@ -39,6 +39,8 @@ struct Agent: Identifiable, Codable, Equatable {
     /// Top-level vault folders this agent concentrates on. Empty means the whole vault.
     var folders: [String]
     var createdAt = Date()
+    /// Something the agent does by itself once a day, when set.
+    var routine: Routine?
 
     static func blank() -> Agent {
         let hue = Double.random(in: 0...1)
@@ -65,6 +67,28 @@ struct Agent: Identifiable, Codable, Equatable {
     }
 }
 
+/// A message the agent sends itself once a day, while the app is open.
+struct Routine: Codable, Equatable {
+    var enabled = false
+    var hour = 9
+    var minute = 0
+    var prompt = ""
+    var lastRun: Date?
+
+    var isReady: Bool {
+        enabled && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Due when today's time has passed and it has not run today yet.
+    func isDue(now: Date, calendar: Calendar = .current) -> Bool {
+        guard isReady,
+              let scheduled = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: now),
+              now >= scheduled else { return false }
+        if let lastRun, calendar.isDate(lastRun, inSameDayAs: now) { return false }
+        return true
+    }
+}
+
 struct ChatMessage: Identifiable, Codable, Equatable {
     enum Role: String, Codable { case user, agent, error }
 
@@ -74,10 +98,56 @@ struct ChatMessage: Identifiable, Codable, Equatable {
     var date = Date()
     /// Vault-relative path when the message was saved to the brain.
     var savedPath: String?
+    /// Notes the agent read or was handed for this reply, vault-relative.
+    var sources: [String]?
+    /// Notes the agent created or changed in this reply, vault-relative.
+    var written: [String]?
+    /// Names of the files the user attached to this message.
+    var attachments: [String]?
+    /// The content of those files, as it was handed to the engine.
+    var attachmentText: String?
+
+    /// What the engine receives: the attached files followed by the message.
+    var fullText: String {
+        guard let attachmentText, !attachmentText.isEmpty else { return text }
+        return attachmentText + "\n\n" + text
+    }
 }
 
-struct Conversation: Codable, Equatable {
+struct Conversation: Identifiable, Codable, Equatable {
+    var id = UUID()
+    var title = ""
+    var createdAt = Date()
+    var updatedAt = Date()
     var messages: [ChatMessage] = []
     /// Engine session to continue, when the engine keeps one.
     var sessionID: String?
+
+    init() {}
+
+    /// Files written by earlier versions only have messages and a session.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        messages = try values.decodeIfPresent([ChatMessage].self, forKey: .messages) ?? []
+        sessionID = try values.decodeIfPresent(String.self, forKey: .sessionID)
+        id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        let firstDate = messages.first?.date ?? Date()
+        createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt) ?? firstDate
+        updatedAt = try values.decodeIfPresent(Date.self, forKey: .updatedAt) ?? messages.last?.date ?? firstDate
+        title = try values.decodeIfPresent(String.self, forKey: .title)
+            ?? Conversation.title(from: messages.first { $0.role == .user }?.text ?? "")
+    }
+
+    static func title(from text: String) -> String {
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        return trimmed.count > 60 ? String(trimmed.prefix(58)) + "…" : trimmed
+    }
+}
+
+/// A file written to a vault by an agent, for the activity list.
+struct BrainWrite: Identifiable, Equatable {
+    var id: String { path + date.description }
+    let path: String
+    let date: Date
 }

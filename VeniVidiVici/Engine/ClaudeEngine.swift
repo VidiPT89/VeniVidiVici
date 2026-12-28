@@ -48,16 +48,28 @@ enum ClaudeEngine {
             deny.append("Read(/\(root)/\(folder)/**)")
             deny.append("Edit(/\(root)/\(folder)/**)")
         }
+        // Hidden files at the root, such as .env, are as private as the hidden folders.
+        deny.append("Read(/\(root)/.*)")
+        deny.append("Edit(/\(root)/.*)")
         for name in ["CLAUDE.md", "AGENTS.md"] {
             deny.append("Edit(/\(root)/\(name))")
         }
-        for kind in ["sh", "command", "py", "js", "ts", "rb", "pl", "json", "yml", "yaml", "toml", "plist"] {
+        for kind in protectedExtensions {
             deny.append("Edit(/\(root)/**/*.\(kind))")
+        }
+        for name in ["Makefile", "Dockerfile", "Rakefile", "Justfile"] {
+            deny.append("Edit(/\(root)/**/\(name))")
         }
         let settings = ["permissions": ["deny": deny]]
         let data = (try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
         return String(data: data, encoding: .utf8) ?? "{}"
     }
+
+    /// Files of these kinds can run or configure something, so agents may read them but never change them.
+    static let protectedExtensions = [
+        "sh", "bash", "zsh", "fish", "command", "tool", "py", "js", "mjs", "cjs", "ts", "rb", "pl", "php", "lua",
+        "applescript", "scpt", "swift", "go", "json", "yml", "yaml", "toml", "plist", "ini", "cfg", "conf", "env",
+    ]
 
     static func arguments(for request: EngineRequest, newSessionID: String) -> [String] {
         let agent = request.agent
@@ -124,6 +136,8 @@ enum ClaudeEngine {
                     process.standardError = errors
                     try Task.checkCancellation()
                     try process.run()
+                    // Read as it comes, so a talkative failure cannot fill the pipe and stall the process.
+                    let complaints = Task.detached { errors.fileHandleForReading.readDataToEndOfFile() }
                     if let data = prompt(for: request).data(using: .utf8) {
                         try? input.fileHandleForWriting.write(contentsOf: data)
                     }
@@ -138,13 +152,12 @@ enum ClaudeEngine {
                     process.waitUntilExit()
 
                     if let failure = parser.failure {
-                        throw EngineError.failed(failure)
+                        throw failure.isEmpty ? EngineError.unfinished : EngineError.failed(failure)
                     }
                     if process.terminationStatus != 0, !parser.finished, !Task.isCancelled {
-                        let data = errors.fileHandleForReading.availableData
-                        let message = String(data: data, encoding: .utf8)?
+                        let message = String(data: await complaints.value, encoding: .utf8)?
                             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                        throw EngineError.failed(message.isEmpty ? "Claude Code stopped unexpectedly." : String(message.suffix(600)))
+                        throw message.isEmpty ? EngineError.stopped : EngineError.failed(String(message.suffix(600)))
                     }
                     continuation.finish()
                 } catch {
@@ -188,6 +201,8 @@ struct ClaudeStreamParser {
     private(set) var failure: String?
     private var receivedText = false
     private var partialsSeen = false
+    /// Notes the agent asked to write, by tool call, until the vault answers.
+    private var pendingWrites: [String: String] = [:]
 
     mutating func parse(line: String) -> [EngineEvent] {
         guard let data = line.data(using: .utf8),
@@ -234,6 +249,9 @@ struct ClaudeStreamParser {
                         ?? (input["path"] as? String)
                         ?? ""
                     events.append(.tool(name: name, detail: detail))
+                    if name == "Write" || name == "Edit", let id = block["id"] as? String, !detail.isEmpty {
+                        pendingWrites[id] = detail
+                    }
                 case "text":
                     // Only used when partial messages did not arrive.
                     if !partialsSeen, let text = block["text"] as? String, !text.isEmpty {
@@ -246,11 +264,25 @@ struct ClaudeStreamParser {
             }
             return events
 
+        case "user":
+            // The answers to tool calls: a write only counts once it was accepted.
+            guard let message = object["message"] as? [String: Any],
+                  let content = message["content"] as? [[String: Any]] else { return [] }
+            var events: [EngineEvent] = []
+            for block in content where block["type"] as? String == "tool_result" {
+                guard let id = block["tool_use_id"] as? String,
+                      let path = pendingWrites.removeValue(forKey: id) else { continue }
+                if block["is_error"] as? Bool != true {
+                    events.append(.wrote(path))
+                }
+            }
+            return events
+
         case "result":
             finished = true
             let text = object["result"] as? String ?? ""
             if object["is_error"] as? Bool == true {
-                failure = text.isEmpty ? "The agent could not finish." : text
+                failure = text
                 return []
             }
             if !receivedText, !text.isEmpty {

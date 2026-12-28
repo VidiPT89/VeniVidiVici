@@ -14,6 +14,8 @@ enum EngineEvent: Equatable {
     case text(String)
     /// The agent used a tool, for example reading a note.
     case tool(name: String, detail: String)
+    /// The agent created or changed a note, and the vault accepted it.
+    case wrote(String)
     /// Notes handed to the agent as context.
     case sources([String])
     /// The engine session, to continue the conversation later.
@@ -24,15 +26,35 @@ enum EngineError: LocalizedError, Equatable {
     case claudeMissing
     case ollamaUnreachable(String)
     case ollamaNoModel
+    case stopped
+    case unfinished
     case failed(String)
 
-    var errorDescription: String? {
+    var errorDescription: String? { text(.en) }
+
+    func text(_ language: AppLanguage) -> String {
+        let portuguese = language == .pt
         switch self {
-        case .claudeMissing: return "Claude Code was not found on this Mac."
-        case .ollamaUnreachable(let url): return "Ollama is not answering at \(url)."
-        case .ollamaNoModel: return "No Ollama model is selected."
-        case .failed(let message): return message
+        case .claudeMissing:
+            return portuguese ? "O Claude Code não foi encontrado neste Mac." : "Claude Code was not found on this Mac."
+        case .ollamaUnreachable(let url):
+            return portuguese ? "O Ollama não responde em \(url)." : "Ollama is not answering at \(url)."
+        case .ollamaNoModel:
+            return portuguese ? "Não há nenhum modelo do Ollama escolhido." : "No Ollama model is selected."
+        case .stopped:
+            return portuguese ? "O Claude Code parou de forma inesperada." : "Claude Code stopped unexpectedly."
+        case .unfinished:
+            return portuguese ? "O agent não conseguiu terminar." : "The agent could not finish."
+        case .failed(let message):
+            return message
         }
+    }
+
+    /// True when the failure says the saved engine session can no longer be continued.
+    var isLostSession: Bool {
+        guard case .failed(let message) = self else { return false }
+        let lowered = message.lowercased()
+        return lowered.contains("session") || lowered.contains("no conversation found")
     }
 }
 
@@ -43,6 +65,8 @@ struct EngineRequest {
     var history: [ChatMessage]
     var sessionID: String?
     var config: EngineConfig
+    /// What the owner typed, without attached files. Used to look for matching notes.
+    var question: String?
 }
 
 enum AgentRunner {
@@ -101,7 +125,7 @@ enum PromptBuilder {
         history
             .filter { $0.role != .error && !$0.text.isEmpty }
             .suffix(limit)
-            .map { ($0.role == .user ? "Owner: " : "You: ") + $0.text }
+            .map { ($0.role == .user ? "Owner: " : "You: ") + $0.fullText }
             .joined(separator: "\n\n")
     }
 }

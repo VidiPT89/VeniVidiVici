@@ -6,6 +6,7 @@ struct SquadView: View {
     @EnvironmentObject private var store: AgentStore
     @EnvironmentObject private var navigation: Navigation
     @State private var appeared = false
+    @State private var importNote: String?
 
     private let columns = [GridItem(.adaptive(minimum: 230, maximum: 320), spacing: 18)]
 
@@ -65,6 +66,24 @@ struct SquadView: View {
                 .buttonStyle(SoftButtonStyle(tint: Theme.gold))
                 .padding(.top, 8)
             }
+
+            HStack(spacing: 10) {
+                Button {
+                    guard let added = AgentFiles.importAgents(store: store, settings: settings) else { return }
+                    importNote = added == 0
+                        ? settings.t("That file is not an agent.", "Esse ficheiro não é um agent.")
+                        : nil
+                } label: {
+                    Label(settings.t("Import agent…", "Importar agent…"), systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(SoftButtonStyle())
+                if let importNote {
+                    Text(importNote)
+                        .font(Theme.body(12))
+                        .foregroundStyle(Theme.gold)
+                }
+            }
+            .padding(.top, 8)
         }
     }
 
@@ -184,7 +203,7 @@ private struct AgentCard: View {
                     AgentStage(hue: agent.hue)
                     PixelAvatar(
                         agent: agent,
-                        mood: store.isRunning(agent.id) ? store.mood(for: agent.id) : hovering ? .happy : .idle,
+                        mood: hovering && !store.isRunning(agent.id) ? .happy : store.mood(for: agent.id),
                         size: 96
                     )
                     .padding(.bottom, 12)
@@ -192,6 +211,12 @@ private struct AgentCard: View {
                 .overlay(alignment: .topTrailing) {
                     if store.isRunning(agent.id) {
                         Chip(text: settings.t("working", "a trabalhar"), symbol: "bolt.fill", tint: Theme.mint)
+                            .padding(10)
+                    } else if store.unread.contains(agent.id) {
+                        Chip(text: settings.t("new reply", "resposta nova"), symbol: "sparkles", tint: Theme.gold)
+                            .padding(10)
+                    } else if agent.routine?.isReady == true, let routine = agent.routine {
+                        Chip(text: String(format: "%02d:%02d", routine.hour, routine.minute), symbol: "alarm.fill", tint: Theme.accent)
                             .padding(10)
                     }
                 }
@@ -225,10 +250,7 @@ private struct AgentCard: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: hovering)
-        .contextMenu {
-            Button(settings.t("Edit", "Editar")) { navigation.editing = agent }
-            Button(settings.t("Delete", "Apagar"), role: .destructive) { navigation.deleting = agent }
-        }
+        .contextMenu { AgentMenu(agent: agent) }
     }
 }
 

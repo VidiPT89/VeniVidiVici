@@ -3,6 +3,8 @@ import SwiftUI
 
 /// What an agent is doing right now.
 struct RunState: Equatable {
+    /// The conversation the reply is being written into.
+    var conversationID: UUID
     var activity: Activity?
     var sources: [String] = []
     var hasText = false
@@ -17,9 +19,27 @@ struct RunState: Equatable {
 @MainActor
 final class AgentStore: ObservableObject {
     @Published private(set) var agents: [Agent] = []
-    @Published private(set) var conversations: [UUID: Conversation] = [:]
+    /// Every conversation of each agent.
+    @Published private(set) var threads: [UUID: [Conversation]] = [:]
+    /// The conversation open for each agent.
+    @Published private(set) var current: [UUID: UUID] = [:]
     @Published private(set) var runs: [UUID: RunState] = [:]
+    /// Agents that have just finished a reply and are celebrating.
+    @Published private(set) var celebrating: Set<UUID> = []
+    /// Agents with a finished reply the user has not looked at yet.
+    @Published private(set) var unread: Set<UUID> = []
 
+    /// The agent whose conversation is on screen, so its replies do not count as unread.
+    var visibleAgentID: UUID? {
+        didSet {
+            if let visibleAgentID, unread.contains(visibleAgentID), current[visibleAgentID] == unreadConversation[visibleAgentID] {
+                markRead(visibleAgentID)
+            }
+        }
+    }
+
+    /// The conversation holding the reply each unread mark is about.
+    private var unreadConversation: [UUID: UUID] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private let folder: URL
 
@@ -47,11 +67,18 @@ final class AgentStore: ObservableObject {
     }
 
     func save(_ agent: Agent) {
+        var agent = agent
         if let index = agents.firstIndex(where: { $0.id == agent.id }) {
+            // The editor works on a copy: a routine that ran meanwhile must not run again.
+            if let ran = agents[index].routine?.lastRun, ran > (agent.routine?.lastRun ?? .distantPast) {
+                agent.routine?.lastRun = ran
+            }
             if agent.changesBriefing(comparedTo: agents[index]) {
-                // The engine session was briefed with the old instructions.
-                conversations[agent.id]?.sessionID = nil
-                persistConversation(agent.id)
+                // The engine sessions were briefed with the old instructions.
+                for position in (threads[agent.id] ?? []).indices {
+                    threads[agent.id]?[position].sessionID = nil
+                }
+                persistThreads(agent.id)
             }
             agents[index] = agent
         } else {
@@ -60,73 +87,252 @@ final class AgentStore: ObservableObject {
         persistAgents()
     }
 
+    /// A copy with its own identity and no history.
+    @discardableResult
+    func duplicate(_ agent: Agent, suffix: String) -> Agent {
+        var copy = agent
+        copy.id = UUID()
+        copy.createdAt = Date()
+        copy.name = agent.name + " " + suffix
+        copy.routine?.enabled = false
+        copy.routine?.lastRun = nil
+        save(copy)
+        return copy
+    }
+
     func delete(_ agent: Agent) {
         stop(agent.id)
         agents.removeAll { $0.id == agent.id }
-        conversations[agent.id] = nil
-        try? FileManager.default.removeItem(at: conversationURL(agent.id))
+        threads[agent.id] = nil
+        current[agent.id] = nil
+        markRead(agent.id)
+        celebrating.remove(agent.id)
+        try? FileManager.default.removeItem(at: threadsURL(agent.id))
+        try? FileManager.default.removeItem(at: legacyConversationURL(agent.id))
         persistAgents()
+    }
+
+    // MARK: Sharing agents
+
+    /// The agent as a file that can be imported on another Mac.
+    func exportData(for agent: Agent) -> Data? {
+        var portable = agent
+        portable.routine?.lastRun = nil
+        return try? encoder().encode(portable)
+    }
+
+    /// Adds the agent described by an exported file. Returns nil when the file is not an agent.
+    @discardableResult
+    func importAgent(from data: Data) -> Agent? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard var agent = try? decoder.decode(Agent.self, from: data) else { return nil }
+        agent.id = UUID()
+        agent.createdAt = Date()
+        // A file from someone else never starts working by itself, and never points outside the vault.
+        agent.routine?.enabled = false
+        agent.routine?.lastRun = nil
+        agent.folders = agent.folders.filter { !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("/") }
+        save(agent)
+        return agent
     }
 
     // MARK: Conversations
 
-    func messages(for id: UUID) -> [ChatMessage] {
-        conversations[id]?.messages ?? []
+    /// The conversation open for an agent. Empty when it has none yet.
+    func conversation(for agentID: UUID) -> Conversation {
+        guard let id = current[agentID], let found = conversation(id, agentID: agentID) else { return Conversation() }
+        return found
     }
 
-    func isRunning(_ id: UUID) -> Bool {
-        runs[id] != nil
+    func messages(for agentID: UUID) -> [ChatMessage] {
+        conversation(for: agentID).messages
     }
 
-    func mood(for id: UUID) -> SpriteMood {
-        guard let run = runs[id] else { return .idle }
+    /// Past conversations with something in them, most recent first.
+    func history(for agentID: UUID) -> [Conversation] {
+        (threads[agentID] ?? [])
+            .filter { !$0.messages.isEmpty }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// Notes this agent created or changed, most recent first.
+    func writes(for agentID: UUID) -> [BrainWrite] {
+        var found: [BrainWrite] = []
+        for conversation in threads[agentID] ?? [] {
+            for message in conversation.messages {
+                for path in message.written ?? [] {
+                    found.append(BrainWrite(path: path, date: message.date))
+                }
+                if let path = message.savedPath {
+                    found.append(BrainWrite(path: path, date: message.date))
+                }
+            }
+        }
+        return found.sorted { $0.date > $1.date }
+    }
+
+    func isRunning(_ agentID: UUID) -> Bool {
+        runs[agentID] != nil
+    }
+
+    /// True while the reply is going into the conversation on screen.
+    func isRunningHere(_ agentID: UUID) -> Bool {
+        guard let run = runs[agentID] else { return false }
+        return run.conversationID == current[agentID]
+    }
+
+    func mood(for agentID: UUID) -> SpriteMood {
+        guard let run = runs[agentID] else {
+            return celebrating.contains(agentID) ? .happy : .idle
+        }
         return run.hasText ? .talking : .thinking
     }
 
-    func clearConversation(_ id: UUID) {
-        stop(id)
-        conversations[id] = Conversation()
-        persistConversation(id)
+    /// Opens an empty conversation, keeping the earlier ones in the history.
+    func startNewConversation(_ agentID: UUID) {
+        guard !conversation(for: agentID).messages.isEmpty else { return }
+        let fresh = Conversation()
+        threads[agentID, default: []].append(fresh)
+        current[agentID] = fresh.id
+        dropEmptyConversations(agentID)
+        persistThreads(agentID)
+    }
+
+    func selectConversation(_ conversationID: UUID, agentID: UUID) {
+        guard conversation(conversationID, agentID: agentID) != nil else { return }
+        current[agentID] = conversationID
+        if unreadConversation[agentID] == conversationID { markRead(agentID) }
+        dropEmptyConversations(agentID)
+        persistThreads(agentID)
+    }
+
+    private func markRead(_ agentID: UUID) {
+        unread.remove(agentID)
+        unreadConversation[agentID] = nil
+    }
+
+    func deleteConversation(_ conversationID: UUID, agentID: UUID) {
+        if runs[agentID]?.conversationID == conversationID { stop(agentID) }
+        threads[agentID]?.removeAll { $0.id == conversationID }
+        if current[agentID] == conversationID {
+            current[agentID] = history(for: agentID).first?.id
+        }
+        persistThreads(agentID)
     }
 
     func markSaved(messageID: UUID, agentID: UUID, path: String) {
-        guard let index = conversations[agentID]?.messages.firstIndex(where: { $0.id == messageID }) else { return }
-        conversations[agentID]?.messages[index].savedPath = path
-        persistConversation(agentID)
+        for position in (threads[agentID] ?? []).indices {
+            if let index = threads[agentID]?[position].messages.firstIndex(where: { $0.id == messageID }) {
+                threads[agentID]?[position].messages[index].savedPath = path
+                persistThreads(agentID)
+                return
+            }
+        }
     }
 
-    func send(_ text: String, to agentID: UUID, config: EngineConfig) {
+    /// Sends a message to an agent. `newConversationTitle` starts a conversation of its own.
+    func send(
+        _ text: String,
+        attachments: [Attachment] = [],
+        to agentID: UUID,
+        config: EngineConfig,
+        newConversationTitle: String? = nil
+    ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, runs[agentID] == nil, let agent = agent(agentID) else { return }
 
-        var conversation = conversations[agentID] ?? Conversation()
+        var conversation: Conversation
+        if newConversationTitle != nil, visibleAgentID == agentID, !self.conversation(for: agentID).messages.isEmpty {
+            // The owner is looking at another conversation with this agent: leave it where it is.
+            conversation = Conversation()
+            threads[agentID, default: []].append(conversation)
+        } else if newConversationTitle != nil, !self.conversation(for: agentID).messages.isEmpty {
+            conversation = Conversation()
+            threads[agentID, default: []].append(conversation)
+            current[agentID] = conversation.id
+        } else if let id = current[agentID], let open = self.conversation(id, agentID: agentID) {
+            conversation = open
+        } else {
+            conversation = Conversation()
+            threads[agentID, default: []].append(conversation)
+            current[agentID] = conversation.id
+        }
+
         let history = conversation.messages
-        conversation.messages.append(ChatMessage(role: .user, text: trimmed))
+        var message = ChatMessage(role: .user, text: trimmed)
+        if !attachments.isEmpty {
+            message.attachments = attachments.map(\.name)
+            message.attachmentText = Attachment.block(for: attachments)
+        }
+        if conversation.title.isEmpty {
+            conversation.title = newConversationTitle ?? Conversation.title(from: trimmed)
+        }
+        conversation.messages.append(message)
         let reply = ChatMessage(role: .agent, text: "")
         conversation.messages.append(reply)
-        conversations[agentID] = conversation
-        runs[agentID] = RunState()
+        conversation.updatedAt = Date()
+        replace(conversation, agentID: agentID)
+        start(agent: agent, text: message.fullText, question: message.text, history: history, conversationID: conversation.id, replyID: reply.id, config: config)
+    }
 
-        tasks[agentID] = Task { [weak self] in
-            await self?.perform(agent: agent, text: trimmed, history: history, replyID: reply.id, config: config, mayRetry: true)
-        }
+    /// Asks again after a failed reply.
+    func retry(_ agentID: UUID, config: EngineConfig) {
+        guard runs[agentID] == nil, let agent = agent(agentID) else { return }
+        var conversation = conversation(for: agentID)
+        guard let last = conversation.messages.lastIndex(where: { $0.role == .user }) else { return }
+        let question = conversation.messages[last]
+        conversation.messages.removeSubrange((last + 1)...)
+        let history = Array(conversation.messages[..<last])
+        let reply = ChatMessage(role: .agent, text: "")
+        conversation.messages.append(reply)
+        conversation.updatedAt = Date()
+        replace(conversation, agentID: agentID)
+        start(agent: agent, text: question.fullText, question: question.text, history: history, conversationID: conversation.id, replyID: reply.id, config: config)
     }
 
     func stop(_ agentID: UUID) {
         tasks[agentID]?.cancel()
         tasks[agentID] = nil
-        if runs[agentID] != nil {
+        if let run = runs[agentID] {
             runs[agentID] = nil
-            dropEmptyReply(agentID)
-            persistConversation(agentID)
+            dropEmptyReply(agentID, conversationID: run.conversationID)
+            persistThreads(agentID)
         }
     }
 
-    private func perform(agent: Agent, text: String, history: [ChatMessage], replyID: UUID, config: EngineConfig, mayRetry: Bool) async {
+    // MARK: Routines
+
+    /// Starts the daily routine of every agent whose time has come.
+    func runDueRoutines(now: Date = Date(), config: EngineConfig, title: (Date) -> String) {
+        for agent in agents {
+            guard let routine = agent.routine, routine.isDue(now: now), runs[agent.id] == nil else { continue }
+            if let index = agents.firstIndex(where: { $0.id == agent.id }) {
+                agents[index].routine?.lastRun = now
+            }
+            persistAgents()
+            send(routine.prompt, to: agent.id, config: config, newConversationTitle: title(now))
+        }
+    }
+
+    // MARK: Running
+
+    private func start(agent: Agent, text: String, question: String, history: [ChatMessage], conversationID: UUID, replyID: UUID, config: EngineConfig) {
         let id = agent.id
-        let session = agent.engine == .claude ? conversations[id]?.sessionID : nil
-        let request = EngineRequest(agent: agent, userText: text, history: history, sessionID: session, config: config)
+        celebrating.remove(id)
+        runs[id] = RunState(conversationID: conversationID)
+        tasks[id] = Task { [weak self] in
+            await self?.perform(agent: agent, text: text, question: question, history: history, conversationID: conversationID, replyID: replyID, config: config, mayRetry: true)
+        }
+    }
+
+    private func perform(agent: Agent, text: String, question: String, history: [ChatMessage], conversationID: UUID, replyID: UUID, config: EngineConfig, mayRetry: Bool) async {
+        let id = agent.id
+        let session = agent.engine == .claude ? conversation(conversationID, agentID: id)?.sessionID : nil
+        let request = EngineRequest(agent: agent, userText: text, history: history, sessionID: session, config: config, question: question)
         var received = false
+        var read: [String] = []
+        var written: [String] = []
 
         do {
             for try await event in AgentRunner.run(request) {
@@ -134,56 +340,133 @@ final class AgentStore: ObservableObject {
                 switch event {
                 case .text(let piece):
                     received = true
-                    append(piece, to: replyID, agentID: id)
+                    update(conversationID, agentID: id) { conversation in
+                        if let index = conversation.messages.lastIndex(where: { $0.id == replyID }) {
+                            conversation.messages[index].text += piece
+                        }
+                    }
                     runs[id]?.hasText = true
                     runs[id]?.activity = nil
                 case .tool(let name, let detail):
                     runs[id]?.activity = .init(tool: name, detail: detail)
                     runs[id]?.hasText = false
+                    if name == "Read",
+                       let path = BrainVault.relativePath(detail, vaultPath: config.vaultPath),
+                       !read.contains(path) {
+                        read.append(path)
+                    }
+                case .wrote(let detail):
+                    if let path = BrainVault.relativePath(detail, vaultPath: config.vaultPath), !written.contains(path) {
+                        written.append(path)
+                    }
                 case .sources(let paths):
                     runs[id]?.sources = paths
+                    for path in paths where !read.contains(path) { read.append(path) }
                 case .session(let sessionID):
-                    conversations[id]?.sessionID = sessionID
+                    update(conversationID, agentID: id) { $0.sessionID = sessionID }
                 }
             }
         } catch {
             if Task.isCancelled { return }
-            if session != nil, !received, mayRetry {
+            if session != nil, !received, mayRetry, (error as? EngineError)?.isLostSession == true {
                 // The saved session could not be continued: start a new one with the history.
-                conversations[id]?.sessionID = nil
-                await perform(agent: agent, text: text, history: history, replyID: replyID, config: config, mayRetry: false)
+                update(conversationID, agentID: id) { $0.sessionID = nil }
+                await perform(agent: agent, text: text, question: question, history: history, conversationID: conversationID, replyID: replyID, config: config, mayRetry: false)
                 return
             }
             if session == nil, !received {
-                conversations[id]?.sessionID = nil
+                update(conversationID, agentID: id) { $0.sessionID = nil }
             }
-            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            conversations[id]?.messages.append(ChatMessage(role: .error, text: message))
+            let message = (error as? EngineError)?.text(config.language)
+                ?? (error as? LocalizedError)?.errorDescription
+                ?? error.localizedDescription
+            update(conversationID, agentID: id) { $0.messages.append(ChatMessage(role: .error, text: message)) }
         }
 
         if Task.isCancelled { return }
+
+        // Only files that really exist count as written: a refused edit leaves nothing behind.
+        if !written.isEmpty, let vault = config.vaultPath {
+            let candidates = written
+            written = await Task.detached {
+                candidates.filter { FileManager.default.fileExists(atPath: vault + "/" + $0) }
+            }.value
+            if Task.isCancelled { return }
+        }
+        let sources = read.filter { !written.contains($0) }
+        update(conversationID, agentID: id) { conversation in
+            if let index = conversation.messages.lastIndex(where: { $0.id == replyID }) {
+                if !sources.isEmpty { conversation.messages[index].sources = sources }
+                if !written.isEmpty { conversation.messages[index].written = written }
+            }
+            conversation.updatedAt = Date()
+        }
+
         runs[id] = nil
         tasks[id] = nil
-        dropEmptyReply(id)
-        persistConversation(id)
-    }
-
-    private func append(_ piece: String, to messageID: UUID, agentID: UUID) {
-        guard let index = conversations[agentID]?.messages.lastIndex(where: { $0.id == messageID }) else { return }
-        conversations[agentID]?.messages[index].text += piece
-    }
-
-    private func dropEmptyReply(_ agentID: UUID) {
-        conversations[agentID]?.messages.removeAll {
-            $0.role == .agent && $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        dropEmptyReply(id, conversationID: conversationID)
+        persistThreads(id)
+        if received { celebrate(id) }
+        if visibleAgentID != id || current[id] != conversationID {
+            unread.insert(id)
+            unreadConversation[id] = conversationID
         }
+    }
+
+    private func celebrate(_ id: UUID) {
+        celebrating.insert(id)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.3))
+            self?.celebrating.remove(id)
+        }
+    }
+
+    private func conversation(_ conversationID: UUID, agentID: UUID) -> Conversation? {
+        threads[agentID]?.first { $0.id == conversationID }
+    }
+
+    private func update(_ conversationID: UUID, agentID: UUID, _ change: (inout Conversation) -> Void) {
+        guard var list = threads[agentID],
+              let index = list.firstIndex(where: { $0.id == conversationID }) else { return }
+        change(&list[index])
+        threads[agentID] = list
+    }
+
+    private func replace(_ conversation: Conversation, agentID: UUID) {
+        update(conversation.id, agentID: agentID) { $0 = conversation }
+    }
+
+    private func dropEmptyReply(_ agentID: UUID, conversationID: UUID) {
+        update(conversationID, agentID: agentID) { conversation in
+            conversation.messages.removeAll {
+                $0.role == .agent && $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+        }
+    }
+
+    /// Conversations left empty are forgotten, except the one that is open.
+    private func dropEmptyConversations(_ agentID: UUID) {
+        let open = current[agentID]
+        let busy = runs[agentID]?.conversationID
+        threads[agentID]?.removeAll { $0.messages.isEmpty && $0.id != open && $0.id != busy }
     }
 
     // MARK: Persistence
 
+    private struct ThreadFile: Codable {
+        var current: UUID?
+        var conversations: [Conversation]
+    }
+
     private var agentsURL: URL { folder.appendingPathComponent("agents.json") }
 
-    private func conversationURL(_ id: UUID) -> URL {
+    private func threadsURL(_ id: UUID) -> URL {
+        folder.appendingPathComponent("threads", isDirectory: true)
+            .appendingPathComponent(id.uuidString + ".json")
+    }
+
+    /// Where the first version kept the single conversation of each agent.
+    private func legacyConversationURL(_ id: UUID) -> URL {
         folder.appendingPathComponent("conversations", isDirectory: true)
             .appendingPathComponent(id.uuidString + ".json")
     }
@@ -196,9 +479,15 @@ final class AgentStore: ObservableObject {
             agents = saved
         }
         for agent in agents {
-            if let data = try? Data(contentsOf: conversationURL(agent.id)),
-               let saved = try? decoder.decode(Conversation.self, from: data) {
-                conversations[agent.id] = saved
+            if let data = try? Data(contentsOf: threadsURL(agent.id)),
+               let saved = try? decoder.decode(ThreadFile.self, from: data) {
+                threads[agent.id] = saved.conversations
+                current[agent.id] = saved.current
+            } else if let data = try? Data(contentsOf: legacyConversationURL(agent.id)),
+                      let saved = try? decoder.decode(Conversation.self, from: data),
+                      !saved.messages.isEmpty {
+                threads[agent.id] = [saved]
+                current[agent.id] = saved.id
             }
         }
     }
@@ -217,11 +506,15 @@ final class AgentStore: ObservableObject {
         }
     }
 
-    private func persistConversation(_ id: UUID) {
-        guard let conversation = conversations[id] else { return }
-        let url = conversationURL(id)
+    private func persistThreads(_ id: UUID) {
+        guard agents.contains(where: { $0.id == id }) else { return }
+        let file = ThreadFile(
+            current: current[id],
+            conversations: (threads[id] ?? []).filter { !$0.messages.isEmpty }
+        )
+        let url = threadsURL(id)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? encoder().encode(conversation) {
+        if let data = try? encoder().encode(file) {
             try? data.write(to: url, options: .atomic)
         }
     }

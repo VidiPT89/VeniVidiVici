@@ -24,12 +24,76 @@ enum OllamaEngine {
     }
 
     static func parseModels(_ data: Data) -> [String] {
+        modelNames(data).filter { !isEmbedding($0) }
+    }
+
+    /// The first installed model that turns text into vectors, when there is one.
+    static func parseEmbeddingModel(_ data: Data) -> String? {
+        modelNames(data).first(where: isEmbedding)
+    }
+
+    /// Models that turn text into vectors and cannot hold a conversation.
+    static func isEmbedding(_ name: String) -> Bool {
+        let lowered = name.lowercased()
+        return ["embed", "bge-", "minilm", "e5-"].contains { lowered.contains($0) }
+    }
+
+    private static func modelNames(_ data: Data) -> [String] {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let models = object["models"] as? [[String: Any]] else { return [] }
-        return models
-            .compactMap { $0["name"] as? String }
-            .filter { !$0.contains("embed") }
-            .sorted()
+        return models.compactMap { $0["name"] as? String }.sorted()
+    }
+
+    static func embeddingModel(at address: String) async -> String? {
+        guard let url = baseURL(address)?.appendingPathComponent("api/tags") else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 3
+        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
+        return parseEmbeddingModel(data)
+    }
+
+    /// One vector per text. Nil when the model could not be reached or answered something else.
+    static func embed(_ texts: [String], model: String, at address: String) async -> [[Double]]? {
+        guard let url = baseURL(address)?.appendingPathComponent("api/embed"),
+              let body = try? JSONSerialization.data(withJSONObject: ["model": model, "input": texts] as [String: Any])
+        else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
+        return parseEmbeddings(data, expected: texts.count)
+    }
+
+    static func parseEmbeddings(_ data: Data, expected: Int) -> [[Double]]? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let vectors = object["embeddings"] as? [[Double]],
+              vectors.count == expected else { return nil }
+        return vectors
+    }
+
+    /// Passages for the question: by meaning when an embedding model is installed, by shared words otherwise.
+    static func excerpts(for request: EngineRequest, vaultPath: String) async -> [BrainVault.Excerpt] {
+        let address = request.config.ollamaURL
+        let question = request.question ?? request.userText
+        let candidates = BrainVault.candidates(
+            query: question,
+            vaultPath: vaultPath,
+            folders: request.agent.folders,
+            limit: 24
+        )
+        guard candidates.count > 5,
+              let model = await embeddingModel(at: address),
+              let vectors = await embed(
+                  [String(question.prefix(2000))] + candidates.map { String($0.excerpt.text.prefix(1500)) },
+                  model: model,
+                  at: address
+              )
+        else {
+            return Array(candidates.prefix(5).map(\.excerpt))
+        }
+        return BrainVault.rerank(candidates, vectors: vectors, limit: 5)
     }
 
     static func messages(for request: EngineRequest, excerpts: [BrainVault.Excerpt]) -> [[String: String]] {
@@ -42,7 +106,12 @@ enum OllamaEngine {
         }
         var messages = [["role": "system", "content": system]]
         for message in request.history.suffix(16) where message.role != .error && !message.text.isEmpty {
-            messages.append(["role": message.role == .user ? "user" : "assistant", "content": message.text])
+            // Files attached to earlier messages are not sent again: a local model has little room.
+            var content = message.text
+            if let files = message.attachments, !files.isEmpty {
+                content += "\n[attached earlier: \(files.joined(separator: ", "))]"
+            }
+            messages.append(["role": message.role == .user ? "user" : "assistant", "content": content])
         }
         messages.append(["role": "user", "content": request.userText])
         return messages
@@ -60,11 +129,7 @@ enum OllamaEngine {
                     var excerpts: [BrainVault.Excerpt] = []
                     if request.agent.brainAccess != .none, let vault = request.config.vaultPath {
                         continuation.yield(.tool(name: "Search", detail: ""))
-                        excerpts = BrainVault.search(
-                            query: request.userText,
-                            vaultPath: vault,
-                            folders: request.agent.folders
-                        )
+                        excerpts = await OllamaEngine.excerpts(for: request, vaultPath: vault)
                         if !excerpts.isEmpty {
                             continuation.yield(.sources(excerpts.map(\.path)))
                         }
@@ -74,11 +139,12 @@ enum OllamaEngine {
                     urlRequest.httpMethod = "POST"
                     urlRequest.timeoutInterval = 600
                     urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    let conversation = messages(for: request, excerpts: excerpts)
                     urlRequest.httpBody = try JSONSerialization.data(withJSONObject: [
                         "model": request.agent.model,
                         "stream": true,
-                        "messages": messages(for: request, excerpts: excerpts),
-                        "options": ["num_ctx": 8192],
+                        "messages": conversation,
+                        "options": ["num_ctx": contextSize(for: conversation)],
                     ] as [String: Any])
 
                     let bytes: URLSession.AsyncBytes
@@ -101,6 +167,12 @@ enum OllamaEngine {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    /// Room for the conversation: more when files were attached, so they are not cut silently.
+    static func contextSize(for messages: [[String: String]]) -> Int {
+        let characters = messages.reduce(0) { $0 + ($1["content"]?.count ?? 0) }
+        return characters > 80_000 ? 32_768 : characters > 22_000 ? 16_384 : 8_192
     }
 
     enum Chunk: Equatable {

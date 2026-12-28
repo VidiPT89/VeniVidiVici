@@ -17,12 +17,19 @@
 ## ✨ Features
 
 - ✅ Create as many agents as you want, each with a name, a speciality and its own instructions
-- ✅ Every agent is an animated pixel character: seven characters, twelve body colours and twelve detail colours, or let **Surprise me** pick
-- ✅ Characters blink, look around, walk on the spot while they think, talk while they answer and hop when you hover
+- ✅ Every agent is an animated pixel character: twelve characters, twelve body colours and twelve detail colours, or let **Surprise me** pick
+- ✅ Characters blink, look around, walk on the spot while they think, talk while they answer and hop when they finish or when you hover
 - ✅ Connected to your Second Brain (a folder of Markdown notes, such as an Obsidian vault), with access chosen per agent: none, read only, or read and write
 - ✅ Focus folders keep an agent inside the part of the vault that matters for its job
 - ✅ Two engines per agent: Claude Code (uses the subscription you already have) or a local model through Ollama (free and offline)
 - ✅ Live answers with Markdown, and a status line that shows the note the agent is reading or writing
+- ✅ Several conversations per agent, with a searchable history
+- ✅ Every answer lists the notes it read and the notes it wrote; one click opens them in Obsidian
+- ✅ A per-agent record of everything it wrote in the vault
+- ✅ Attach notes, text files and PDFs by dropping them on the conversation
+- ✅ Daily routines: an agent can do one thing by itself every day at a set time, while the app is open
+- ✅ Ollama agents find notes by meaning when an embedding model such as `nomic-embed-text` is installed
+- ✅ Duplicate, export and import agents as files
 - ✅ **Save to brain** files any answer in the vault's `inbox/`, never replacing an existing note
 - ✅ Agents cannot run commands, browse the web, leave the vault, or touch its hidden folders, scripts and rules
 - ✅ Seven ready-made specialists to start from: Interview Coach, Pattern Scout, Opportunity Radar, Content Spark, Daily Scribe, Rubber Duck and Proofreader
@@ -72,7 +79,10 @@ For development, run `xcodegen generate` and open `VeniVidiVici.xcodeproj`.
 2. Open **Settings** (`⌘,`) to choose the language, the appearance and the folder of your Second Brain. A folder named `SecondBrain` on the Desktop, in Documents or in your home folder is found automatically.
 3. Press **New agent** (`⌘N`), or pick one of the specialists, then choose the character, the speciality, the engine and what the agent may do in your notes.
 4. Click an agent to talk to it. `Return` sends the message and **Stop** interrupts an answer.
-5. **New conversation** starts over with the same agent. Right-click an agent to edit or delete it.
+5. **New conversation** (`⇧⌘N`) starts over with the same agent and keeps the earlier ones in **History**. Right-click an agent to edit, duplicate, export or delete it.
+6. Drop notes, text files or PDFs on a conversation, or use the paperclip, to hand them to the agent with your next message. Up to five files, each cut at 40,000 characters.
+7. In the agent editor, turn on **Daily routine** to have the agent run one instruction by itself once a day. It runs in a conversation of its own, at that time or as soon as the app is opened afterwards.
+8. `⌘1` to `⌘9` jump to an agent and `⌘0` returns to the squad.
 
 The first time an agent reads a vault that lives on the Desktop or in Documents, macOS asks whether VeniVidiVici may access that folder.
 
@@ -81,7 +91,7 @@ The first time an agent reads a vault that lives on the Desktop or in Documents,
 | Access | Claude Code | Ollama |
 |---|---|---|
 | No access | Answers from its instructions only | Answers from its instructions only |
-| Read only | Searches and reads notes on its own | The app finds the notes that match each question and hands over the passages |
+| Read only | Searches and reads notes on its own | The app finds the notes that share words with each question, orders them by meaning when an embedding model is installed, and hands over the passages |
 | Read and write | Also creates and updates notes, following the vault's own rules | Reads as above; **Save to brain** files an answer in `inbox/` |
 
 When the vault has a `CLAUDE.md` or `AGENTS.md` at its root, agents with access receive it as the rules to follow.
@@ -92,7 +102,8 @@ When the vault has a `CLAUDE.md` or `AGENTS.md` at its root, agents with access 
 - Reading and writing are confined to the vault folder.
 - Hidden folders (such as `.obsidian` and `.git`), scripts, configuration files and the vault's root rules are protected from changes.
 - Agents are told never to delete, move or rename notes, and they have no tool to do so.
-- Deleting an agent removes it and its conversation from the app. Notes stay untouched.
+- Deleting an agent removes it and its conversations from the app. Notes stay untouched.
+- Attached files are read by the app and handed over as text. The agent gets no access to the place they came from.
 
 ### Where data is kept
 
@@ -105,7 +116,7 @@ xcodegen generate
 xcodebuild -project VeniVidiVici.xcodeproj -scheme VeniVidiVici test
 ```
 
-The tests cover the pixel characters, the agent briefing, the limits given to each access level, the answer stream parsers, the vault search and the rule that saving never replaces a note.
+The tests cover the pixel characters, the agent briefing, the limits given to each access level, the answer stream parsers, the vault search and its ordering by meaning, attachments, conversations and their history, daily routines, export and import, files saved by earlier versions, and the rule that saving never replaces a note.
 
 ## 📄 License
 

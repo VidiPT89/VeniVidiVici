@@ -45,6 +45,17 @@ enum BrainVault {
 
     /// Finds the notes that best match the question and returns a passage from each.
     static func search(query: String, vaultPath: String, folders: [String], limit: Int = 5) -> [Excerpt] {
+        Array(candidates(query: query, vaultPath: vaultPath, folders: folders, limit: limit).map(\.excerpt))
+    }
+
+    struct Candidate: Equatable {
+        let excerpt: Excerpt
+        /// How often the question's words appear in the note and its name.
+        let score: Int
+    }
+
+    /// The notes that share words with the question, best first.
+    static func candidates(query: String, vaultPath: String, folders: [String], limit: Int) -> [Candidate] {
         let terms = keywords(in: query)
         guard !terms.isEmpty else { return [] }
         let root = URL(fileURLWithPath: vaultPath)
@@ -79,7 +90,36 @@ enum BrainVault {
         return scored
             .sorted { $0.score == $1.score ? $0.path < $1.path : $0.score > $1.score }
             .prefix(limit)
-            .map { Excerpt(path: $0.path, text: passage(from: $0.text, terms: terms)) }
+            .map { Candidate(excerpt: Excerpt(path: $0.path, text: passage(from: $0.text, terms: terms)), score: $0.score) }
+    }
+
+    /// Orders candidates by how close their meaning is to the question, with the shared words as a tiebreaker.
+    /// `vectors` holds the question first, then one vector per candidate.
+    static func rerank(_ candidates: [Candidate], vectors: [[Double]], limit: Int) -> [Excerpt] {
+        guard vectors.count == candidates.count + 1, let question = vectors.first else {
+            return Array(candidates.prefix(limit).map(\.excerpt))
+        }
+        let best = Double(candidates.map(\.score).max() ?? 1)
+        let ranked = candidates.enumerated().map { index, candidate -> (Double, Int) in
+            let meaning = cosine(question, vectors[index + 1])
+            return (meaning + 0.08 * Double(candidate.score) / max(best, 1), index)
+        }
+        return ranked
+            .sorted { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 > $1.0 }
+            .prefix(limit)
+            .map { candidates[$0.1].excerpt }
+    }
+
+    static func cosine(_ left: [Double], _ right: [Double]) -> Double {
+        guard left.count == right.count, !left.isEmpty else { return 0 }
+        var dot = 0.0, leftLength = 0.0, rightLength = 0.0
+        for index in left.indices {
+            dot += left[index] * right[index]
+            leftLength += left[index] * left[index]
+            rightLength += right[index] * right[index]
+        }
+        guard leftLength > 0, rightLength > 0 else { return 0 }
+        return dot / (leftLength.squareRoot() * rightLength.squareRoot())
     }
 
     static func passage(from text: String, terms: [String], length: Int = 1100) -> String {
@@ -179,6 +219,19 @@ enum BrainVault {
             searchStart = hit.upperBound
         }
         return count
+    }
+
+    /// A path inside the vault as the vault sees it. Nil when it points somewhere else.
+    static func relativePath(_ path: String, vaultPath: String?) -> String? {
+        guard let vaultPath, !path.isEmpty else { return nil }
+        guard path.hasPrefix("/") else {
+            return path.hasPrefix("..") ? nil : path
+        }
+        let roots = [vaultPath, URL(fileURLWithPath: vaultPath).resolvingSymlinksInPath().path]
+        for root in roots where path.hasPrefix(root + "/") {
+            return String(path.dropFirst(root.count + 1))
+        }
+        return nil
     }
 
     private static func relativePath(of url: URL, in root: URL) -> String {
