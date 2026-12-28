@@ -1,0 +1,61 @@
+name: VeniVidiVici
+options:
+  bundleIdPrefix: dev.ividi
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+targets:
+  VeniVidiVici:
+    type: application
+    platform: macOS
+    sources:
+      - VeniVidiVici
+    info:
+      path: VeniVidiVici/Info.plist
+      properties:
+        CFBundleDisplayName: VeniVidiVici
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.productivity
+        NSHumanReadableCopyright: "© 2026 David Arsénio Martins"
+        NSDesktopFolderUsageDescription: "VeniVidiVici reads and writes notes in your Second Brain folder."
+        NSDocumentsFolderUsageDescription: "VeniVidiVici reads and writes notes in your Second Brain folder."
+        NSDownloadsFolderUsageDescription: "VeniVidiVici reads and writes notes in your Second Brain folder."
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ividi.VeniVidiVici
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_HARDENED_RUNTIME: NO
+  VeniVidiViciTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - Tests
+    dependencies:
+      - target: VeniVidiVici
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ividi.VeniVidiViciTests
+        BUNDLE_LOADER: $(TEST_HOST)
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/VeniVidiVici.app/Contents/MacOS/VeniVidiVici
+schemes:
+  VeniVidiVici:
+    build:
+      targets:
+        VeniVidiVici: all
+        VeniVidiViciTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - VeniVidiViciTests

@@ -1,0 +1,192 @@
+import SwiftUI
+
+struct MainView: View {
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var store: AgentStore
+    @EnvironmentObject private var navigation: Navigation
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Sidebar()
+                .frame(width: 248)
+
+            ZStack {
+                PixelBackdrop(density: 46, intensity: 0.55)
+                if let agent = store.agent(navigation.selectedAgentID) {
+                    ChatView(agent: agent)
+                        .id(agent.id)
+                        .transition(.asymmetric(
+                            insertion: .move(edge: .trailing).combined(with: .opacity),
+                            removal: .opacity
+                        ))
+                } else {
+                    SquadView()
+                        .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+        }
+        .ignoresSafeArea()
+        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: navigation.selectedAgentID)
+        .sheet(item: $navigation.editing) { agent in
+            AgentEditorView(agent: agent, isNew: store.agent(agent.id) == nil)
+        }
+        .sheet(isPresented: $navigation.showingSettings) {
+            SettingsView()
+        }
+        .confirmationDialog(
+            settings.t("Delete \(navigation.deleting?.name ?? "")?", "Apagar \(navigation.deleting?.name ?? "")?"),
+            isPresented: Binding(get: { navigation.deleting != nil }, set: { if !$0 { navigation.deleting = nil } }),
+            presenting: navigation.deleting
+        ) { agent in
+            Button(settings.t("Delete agent and conversation", "Apagar agent e conversa"), role: .destructive) {
+                if navigation.selectedAgentID == agent.id { navigation.selectedAgentID = nil }
+                store.delete(agent)
+            }
+            Button(settings.t("Cancel", "Cancelar"), role: .cancel) {}
+        } message: { _ in
+            Text(settings.t(
+                "The agent and its conversation are removed from this app. Notes in your Second Brain stay untouched.",
+                "O agent e a conversa são removidos desta app. As notas do teu Segundo Cérebro ficam intactas."
+            ))
+        }
+    }
+}
+
+private struct Sidebar: View {
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var store: AgentStore
+    @EnvironmentObject private var navigation: Navigation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    PixelWord(word: "VENI", color: Theme.gold, pixel: 2.6)
+                    PixelWord(word: "VIDI", color: Theme.pink, pixel: 2.6)
+                    PixelWord(word: "VICI", color: Theme.mint, pixel: 2.6)
+                }
+                .accessibilityElement()
+                .accessibilityLabel("VeniVidiVici")
+            }
+            .padding(.top, 46)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 22)
+
+            SidebarRow(
+                isSelected: navigation.selectedAgentID == nil,
+                action: { navigation.selectedAgentID = nil }
+            ) {
+                Image(systemName: "square.grid.2x2.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .frame(width: 30, height: 30)
+                    .foregroundStyle(Theme.accent)
+                Text(settings.t("The squad", "O esquadrão"))
+                    .font(Theme.body(13.5, weight: .semibold))
+                Spacer()
+                Text("\(store.agents.count)")
+                    .font(Theme.label(10.5))
+                    .foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 10)
+
+            SectionLabel(text: settings.t("Agents", "Agents"))
+                .padding(.horizontal, 18)
+                .padding(.top, 20)
+                .padding(.bottom, 8)
+
+            ScrollView {
+                LazyVStack(spacing: 3) {
+                    ForEach(store.agents) { agent in
+                        SidebarRow(
+                            isSelected: navigation.selectedAgentID == agent.id,
+                            action: { navigation.selectedAgentID = agent.id }
+                        ) {
+                            PixelAvatar(agent: agent, mood: store.mood(for: agent.id), size: 30, animated: store.isRunning(agent.id), showsShadow: false)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(agent.name)
+                                    .font(Theme.body(13.5, weight: .semibold))
+                                    .lineLimit(1)
+                                if store.isRunning(agent.id) {
+                                    Text(settings.t("working…", "a trabalhar…"))
+                                        .font(Theme.label(9.5))
+                                        .foregroundStyle(Theme.mint)
+                                } else if !agent.role.isEmpty {
+                                    Text(agent.role)
+                                        .font(Theme.body(11))
+                                        .foregroundStyle(Theme.muted)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contextMenu {
+                            Button(settings.t("Edit", "Editar")) { navigation.editing = agent }
+                            Button(settings.t("Delete", "Apagar"), role: .destructive) { navigation.deleting = agent }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: store.agents.map(\.id))
+            }
+
+            VStack(spacing: 10) {
+                Button {
+                    navigation.startNewAgent()
+                } label: {
+                    Label(settings.t("New agent", "Novo agent"), systemImage: "plus")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PixelButtonStyle())
+
+                Button {
+                    navigation.showingSettings = true
+                } label: {
+                    Label(settings.t("Settings", "Definições"), systemImage: "gearshape.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(SoftButtonStyle())
+            }
+            .padding(14)
+        }
+        .frame(maxHeight: .infinity)
+        .background(Theme.sidebar)
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(Theme.border).frame(width: 1)
+        }
+    }
+}
+
+private struct SidebarRow<Content: View>: View {
+    let isSelected: Bool
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) { content() }
+                .foregroundStyle(Theme.text)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(isSelected ? Theme.accent.opacity(0.16) : hovering ? Theme.text.opacity(0.06) : .clear)
+                )
+                .overlay(alignment: .leading) {
+                    if isSelected {
+                        Rectangle()
+                            .fill(Theme.accent)
+                            .frame(width: 3, height: 18)
+                            .offset(x: -1)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}

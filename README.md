@@ -1,0 +1,127 @@
+<p align="center"><img src="docs/icon.png" width="128" alt="VeniVidiVici logo: a yellow pixel robot on a night sky"></p>
+
+# 👾 VeniVidiVici
+
+> A squad of pixel-art agents for your Mac, each one built for a single, very specific job, and connected to your Second Brain.
+
+[![Report Bug](https://img.shields.io/badge/Report-Bug-red)](https://github.com/VidiPT89/VeniVidiVici/issues)
+[![Request Feature](https://img.shields.io/badge/Request-Feature-blue)](https://github.com/VidiPT89/VeniVidiVici/issues)
+[![macOS](https://img.shields.io/badge/macOS-14%2B-black)](https://github.com/VidiPT89/VeniVidiVici)
+
+![The squad in light mode](docs/screenshots/squad-light.png)
+
+| Introduction | Conversation |
+|---|---|
+| ![Introduction screen](docs/screenshots/splash.png) | ![A conversation with an agent](docs/screenshots/chat-dark.png) |
+
+## ✨ Features
+
+- ✅ Create as many agents as you want, each with a name, a speciality and its own instructions
+- ✅ Every agent is an animated pixel character: seven characters, twelve body colours and twelve detail colours, or let **Surprise me** pick
+- ✅ Characters blink, look around, walk on the spot while they think, talk while they answer and hop when you hover
+- ✅ Connected to your Second Brain (a folder of Markdown notes, such as an Obsidian vault), with access chosen per agent: none, read only, or read and write
+- ✅ Focus folders keep an agent inside the part of the vault that matters for its job
+- ✅ Two engines per agent: Claude Code (uses the subscription you already have) or a local model through Ollama (free and offline)
+- ✅ Live answers with Markdown, and a status line that shows the note the agent is reading or writing
+- ✅ **Save to brain** files any answer in the vault's `inbox/`, never replacing an existing note
+- ✅ Agents cannot run commands, browse the web, leave the vault, or touch its hidden folders, scripts and rules
+- ✅ Seven ready-made specialists to start from: Interview Coach, Pattern Scout, Opportunity Radar, Content Spark, Daily Scribe, Rubber Duck and Proofreader
+- ✅ Animated introduction, staggered cards, sliding navigation and reduced motion support
+- ✅ English by default, with Portuguese (Portugal) in Settings
+- ✅ Dark, light and system appearance
+- ✅ Entirely local data, with no accounts, analytics or third-party dependencies
+
+## 🛠️ Tech Stack
+
+| Category | Technology |
+|----------|------------|
+| Language | Swift 5 |
+| Interface | SwiftUI, Canvas, AppKit |
+| Agents | Claude Code command line, Ollama HTTP API |
+| Storage | JSON files in Application Support, UserDefaults |
+| Build | XcodeGen, Xcode |
+| Tests | XCTest |
+| Platform | macOS 14 or later |
+
+## 🚀 Quick Start
+
+### Prerequisites
+
+- macOS 14 or later
+- Xcode 15 or later, with command line tools selected
+- [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`
+- At least one engine:
+  - [Claude Code](https://claude.com/claude-code), installed and signed in from the Terminal
+  - [Ollama](https://ollama.com), running, with at least one chat model pulled
+
+### Installation
+
+```bash
+git clone https://github.com/VidiPT89/VeniVidiVici.git
+cd VeniVidiVici
+scripts/install.sh
+```
+
+`scripts/install.sh` builds the app, installs it in `/Applications` (replacing an older copy) and opens it. To build without installing, run `scripts/build-app.sh` and open `build/VeniVidiVici.app`. The app uses an ad hoc local signature; distribution outside your own Mac requires a Developer ID.
+
+For development, run `xcodegen generate` and open `VeniVidiVici.xcodeproj`.
+
+## 📖 Usage
+
+1. The app opens with a short introduction, then shows **Your squad**. Click anywhere to skip the introduction.
+2. Open **Settings** (`⌘,`) to choose the language, the appearance and the folder of your Second Brain. A folder named `SecondBrain` on the Desktop, in Documents or in your home folder is found automatically.
+3. Press **New agent** (`⌘N`), or pick one of the specialists, then choose the character, the speciality, the engine and what the agent may do in your notes.
+4. Click an agent to talk to it. `Return` sends the message and **Stop** interrupts an answer.
+5. **New conversation** starts over with the same agent. Right-click an agent to edit or delete it.
+
+The first time an agent reads a vault that lives on the Desktop or in Documents, macOS asks whether VeniVidiVici may access that folder.
+
+### What an agent can do in the Second Brain
+
+| Access | Claude Code | Ollama |
+|---|---|---|
+| No access | Answers from its instructions only | Answers from its instructions only |
+| Read only | Searches and reads notes on its own | The app finds the notes that match each question and hands over the passages |
+| Read and write | Also creates and updates notes, following the vault's own rules | Reads as above; **Save to brain** files an answer in `inbox/` |
+
+When the vault has a `CLAUDE.md` or `AGENTS.md` at its root, agents with access receive it as the rules to follow.
+
+### Safety
+
+- Agents run without a shell, without web access and without connectors.
+- Reading and writing are confined to the vault folder.
+- Hidden folders (such as `.obsidian` and `.git`), scripts, configuration files and the vault's root rules are protected from changes.
+- Agents are told never to delete, move or rename notes, and they have no tool to do so.
+- Deleting an agent removes it and its conversation from the app. Notes stay untouched.
+
+### Where data is kept
+
+Agents and conversations are stored in `~/Library/Application Support/VeniVidiVici/`.
+
+## 🧪 Testing
+
+```bash
+xcodegen generate
+xcodebuild -project VeniVidiVici.xcodeproj -scheme VeniVidiVici test
+```
+
+The tests cover the pixel characters, the agent briefing, the limits given to each access level, the answer stream parsers, the vault search and the rule that saving never replaces a note.
+
+## 📄 License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE).
+
+## 👨‍💻 Author
+
+**David Arsénio Martins**
+
+- 🌐 Website: [ividi.dev](https://ividi.dev/)
+- 🐙 GitHub: [@VidiPT89](https://github.com/VidiPT89/)
+
+## 🤝 Contributing
+
+Contributions, issues and feature requests are welcome. Open an issue to discuss what you would like to change.
+
+---
+
+<p align="center">Developed by <a href="https://ividi.dev/">David Arsénio Martins</a>. If you like this project, give it a ⭐</p>
