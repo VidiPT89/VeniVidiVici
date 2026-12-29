@@ -485,6 +485,15 @@ private struct HistoryList: View {
                             },
                             delete: { store.deleteConversation(conversation.id, agentID: agent.id) }
                         )
+                        .contextMenu {
+                            Button(settings.t("Copy as Markdown", "Copiar em Markdown")) {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(
+                                    conversation.markdown(agentName: agent.name, ownerName: settings.t("Me", "Eu")),
+                                    forType: .string
+                                )
+                            }
+                        }
                     }
                     if shown.isEmpty {
                         Text(settings.t("Nothing found.", "Nada encontrado."))

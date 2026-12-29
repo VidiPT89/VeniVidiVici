@@ -140,6 +140,16 @@ struct Conversation: Identifiable, Codable, Equatable {
             ?? Conversation.title(from: messages.first { $0.role == .user }?.text ?? "")
     }
 
+    /// The whole conversation as Markdown, to paste somewhere else.
+    func markdown(agentName: String, ownerName: String) -> String {
+        var parts: [String] = title.isEmpty ? [] : ["# " + title]
+        for message in messages where message.role != .error && !message.text.isEmpty {
+            let name = message.role == .user ? ownerName : agentName
+            parts.append("**\(name):**\n\n\(message.text)")
+        }
+        return parts.joined(separator: "\n\n")
+    }
+
     static func title(from text: String) -> String {
         let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         let trimmed = line.trimmingCharacters(in: .whitespaces)

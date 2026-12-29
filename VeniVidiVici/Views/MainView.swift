@@ -19,6 +19,9 @@ struct MainView: View {
                             insertion: .move(edge: .trailing).combined(with: .opacity),
                             removal: .opacity
                         ))
+                } else if navigation.showingRoundTable {
+                    RoundTableView()
+                        .transition(.opacity)
                 } else {
                     SquadView()
                         .transition(.opacity)
@@ -29,6 +32,7 @@ struct MainView: View {
         }
         .ignoresSafeArea()
         .animation(.spring(response: 0.42, dampingFraction: 0.86), value: navigation.selectedAgentID)
+        .animation(.easeOut(duration: 0.2), value: navigation.showingRoundTable)
         .onAppear { store.visibleAgentID = navigation.selectedAgentID }
         .onChange(of: navigation.selectedAgentID) { store.visibleAgentID = navigation.selectedAgentID }
         // With the window closed, nothing is on screen: replies count as unread.
@@ -81,8 +85,11 @@ private struct Sidebar: View {
             .padding(.bottom, 22)
 
             SidebarRow(
-                isSelected: navigation.selectedAgentID == nil,
-                action: { navigation.selectedAgentID = nil }
+                isSelected: navigation.selectedAgentID == nil && !navigation.showingRoundTable,
+                action: {
+                    navigation.showingRoundTable = false
+                    navigation.selectedAgentID = nil
+                }
             ) {
                 Image(systemName: "square.grid.2x2.fill")
                     .font(.system(size: 13, weight: .bold))
@@ -96,6 +103,24 @@ private struct Sidebar: View {
                     .foregroundStyle(Theme.muted)
             }
             .padding(.horizontal, 10)
+
+            SidebarRow(
+                isSelected: navigation.selectedAgentID == nil && navigation.showingRoundTable,
+                action: {
+                    navigation.showingRoundTable = true
+                    navigation.selectedAgentID = nil
+                }
+            ) {
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .frame(width: 30, height: 30)
+                    .foregroundStyle(Theme.accent)
+                Text(settings.t("Round table", "Mesa redonda"))
+                    .font(Theme.body(13.5, weight: .semibold))
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 3)
 
             SectionLabel(text: "Agents")
                 .padding(.horizontal, 18)

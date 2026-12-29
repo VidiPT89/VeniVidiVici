@@ -23,7 +23,8 @@
 - ✅ Focus folders keep an agent inside the part of the vault that matters for its job
 - ✅ Two engines per agent: Claude Code (uses the subscription you already have) or a local model through Ollama (free and offline)
 - ✅ Live answers with Markdown, tables included, and a status line that shows the note the agent is reading or writing
-- ✅ Several conversations per agent, with a searchable history
+- ✅ Several conversations per agent, with a searchable history that can be copied as Markdown
+- ✅ Round table: ask several agents the same question at once and read their answers side by side
 - ✅ Every answer lists the notes it read and the notes it wrote; one click opens them in Obsidian
 - ✅ A per-agent record of everything it wrote in the vault
 - ✅ When an agent changes a note that already existed, a copy of the earlier version is kept for 30 days and can be restored with one click
@@ -85,7 +86,8 @@ For development, run `xcodegen generate` and open `VeniVidiVici.xcodeproj`.
 5. **New conversation** (`⇧⌘N`) starts over with the same agent and keeps the earlier ones in **History**. Right-click an agent to edit, duplicate, export, move up or down, or delete it.
 6. Drop notes, text files or PDFs on a conversation, or use the paperclip, to hand them to the agent with your next message. Up to five files, each cut at 40,000 characters.
 7. In the agent editor, turn on **Daily routine** to have the agent run one instruction by itself once a day. It runs in a conversation of its own, at that time or as soon as the app is opened afterwards. Closing the window does not stop routines; quitting the app does. The menu bar icon can be turned off in Settings.
-8. `⌘1` to `⌘9` jump to an agent and `⌘0` returns to the squad.
+8. **Round table** (`⇧⌘R`) asks the agents you choose the same question. Each one answers in a conversation of its own, which **Open** continues. Busy agents sit that question out.
+9. `⌘1` to `⌘9` jump to an agent and `⌘0` returns to the squad. Right-click a conversation in **History** to copy it as Markdown.
 
 The first time an agent reads a vault that lives on the Desktop or in Documents, macOS asks whether VeniVidiVici may access that folder.
 
@@ -121,7 +123,7 @@ xcodegen generate
 xcodebuild -project VeniVidiVici.xcodeproj -scheme VeniVidiVici test
 ```
 
-The tests cover the pixel characters, the agent briefing, the limits given to each access level, the answer stream parsers, the vault search and its ordering by meaning, attachments, conversations and their history, daily routines, export and import, files saved by earlier versions, the copies kept before a note is changed, Markdown tables, and the rule that saving never replaces a note.
+The tests cover the pixel characters, the agent briefing, the limits given to each access level, the answer stream parsers, the vault search and its ordering by meaning, attachments, conversations and their history, the round table, daily routines, export and import, files saved by earlier versions, the copies kept before a note is changed, Markdown tables, and the rule that saving never replaces a note.
 
 ## 📄 License
 

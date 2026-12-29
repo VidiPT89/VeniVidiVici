@@ -86,9 +86,18 @@ struct VeniVidiViciApp: App {
                 .disabled(navigation.showingSplash || navigation.selectedAgentID == nil)
             }
             CommandMenu(settings.t("Squad", "Esquadrão")) {
-                Button(settings.t("The Squad", "O Esquadrão")) { navigation.selectedAgentID = nil }
-                    .keyboardShortcut("0")
-                    .disabled(navigation.showingSplash)
+                Button(settings.t("The Squad", "O Esquadrão")) {
+                    navigation.showingRoundTable = false
+                    navigation.selectedAgentID = nil
+                }
+                .keyboardShortcut("0")
+                .disabled(navigation.showingSplash)
+                Button(settings.t("Round Table", "Mesa Redonda")) {
+                    navigation.showingRoundTable = true
+                    navigation.selectedAgentID = nil
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(navigation.showingSplash)
                 Divider()
                 ForEach(Array(store.agents.prefix(9).enumerated()), id: \.element.id) { index, agent in
                     Button(agent.name) { navigation.selectedAgentID = agent.id }
@@ -156,6 +165,19 @@ struct MenuBarSquad: View {
     }
 }
 
+/// One question asked to several agents at once.
+struct Round: Equatable {
+    var question: String
+    /// The agents asked, in order, each with the conversation its answer goes into.
+    var seats: [Seat]
+
+    struct Seat: Equatable, Identifiable {
+        var agentID: UUID
+        var conversationID: UUID
+        var id: UUID { conversationID }
+    }
+}
+
 /// Where the user is in the app.
 @MainActor
 final class Navigation: ObservableObject {
@@ -164,6 +186,10 @@ final class Navigation: ObservableObject {
     @Published var showingSettings = false
     /// The agent being created or edited, when the editor is open.
     @Published var editing: Agent?
+    /// True while the round table is the screen behind the selected agent.
+    @Published var showingRoundTable = false
+    /// The last question asked at the round table, and who is answering it.
+    @Published var round: Round?
     /// The agent waiting for the user to confirm its removal.
     @Published var deleting: Agent?
 
@@ -195,7 +221,7 @@ struct RootView: View {
 
 #if DEBUG
 /// Opens the app straight on one screen, for checking the interface while developing:
-/// `-preview squad|editor|settings|chat`, optionally with `-previewAgent 2 -previewMessage "..."`,
+/// `-preview squad|editor|settings|chat|table`, optionally with `-previewAgent 2 -previewMessage "..."`,
 /// `-previewPopover history|writes` and `-previewBottom YES`,
 /// and `-dataFolder /path` to keep the real squad out of it.
 @MainActor
@@ -220,6 +246,8 @@ enum Preview {
                 ?? AgentTemplate.all[0].makeAgent(language: settings.language, existingFolders: [])
         case "settings":
             navigation.showingSettings = true
+        case "table":
+            navigation.showingRoundTable = true
         case "chat":
             let index = defaults.integer(forKey: "previewAgent")
             guard store.agents.indices.contains(index) else { break }

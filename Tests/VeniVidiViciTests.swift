@@ -564,6 +564,46 @@ final class ConversationTests: XCTestCase {
         XCTAssertEqual(AgentStore(folder: folder).history(for: agent.id).count, 1)
     }
 
+    func testARoundTableAsksEachAgentInAConversationOfItsOwn() async throws {
+        let store = AgentStore(folder: folder)
+        let first = hired(store)
+        var other = Agent.blank()
+        other.name = "Owl"
+        store.save(other)
+        store.send("Earlier chat", to: first.id, config: config)
+        try await waitUntilIdle(store, first.id)
+        let earlier = store.conversation(for: first.id).id
+
+        let seats = [first, other].compactMap { store.send("Same question", to: $0.id, config: config, newConversationTitle: "Round table") }
+        XCTAssertEqual(seats.count, 2)
+        XCTAssertNotEqual(seats[0], earlier)
+        // A busy agent is not asked again.
+        XCTAssertNil(store.send("Again", to: first.id, config: config, newConversationTitle: "Round table"))
+        store.watched = Set(seats)
+        try await waitUntilIdle(store, first.id)
+        try await waitUntilIdle(store, other.id)
+
+        XCTAssertEqual(store.conversation(seats[0], agentID: first.id)?.messages.first?.text, "Same question")
+        XCTAssertEqual(store.conversation(seats[1], agentID: other.id)?.title, "Round table")
+        // Answers shown at the table are not left as unread; the earlier chat, answered off screen, still is.
+        XCTAssertFalse(store.unread.contains(other.id))
+        XCTAssertEqual(store.history(for: first.id).count, 2)
+    }
+
+    func testAConversationCanBeCopiedAsMarkdown() {
+        var conversation = Conversation()
+        conversation.title = "Plan"
+        conversation.messages = [
+            ChatMessage(role: .user, text: "What next?"),
+            ChatMessage(role: .agent, text: "Ship it."),
+            ChatMessage(role: .error, text: "boom"),
+        ]
+        XCTAssertEqual(
+            conversation.markdown(agentName: "Scout", ownerName: "Me"),
+            "# Plan\n\n**Me:**\n\nWhat next?\n\n**Scout:**\n\nShip it."
+        )
+    }
+
     func testTryingAgainDoesNotRepeatTheQuestion() async throws {
         let store = AgentStore(folder: folder)
         let agent = hired(store)

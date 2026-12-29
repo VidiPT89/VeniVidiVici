@@ -49,6 +49,9 @@ final class AgentStore: ObservableObject {
         }
     }
 
+    /// Conversations shown side by side at the round table, whose replies are read as they arrive.
+    var watched: Set<UUID> = []
+
     /// The conversation holding the reply each unread mark is about.
     private var unreadConversation: [UUID: UUID] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
@@ -258,15 +261,17 @@ final class AgentStore: ObservableObject {
     }
 
     /// Sends a message to an agent. `newConversationTitle` starts a conversation of its own.
+    /// Returns the conversation the reply goes into, or nil when nothing was sent.
+    @discardableResult
     func send(
         _ text: String,
         attachments: [Attachment] = [],
         to agentID: UUID,
         config: EngineConfig,
         newConversationTitle: String? = nil
-    ) {
+    ) -> UUID? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, runs[agentID] == nil, let agent = agent(agentID) else { return }
+        guard !trimmed.isEmpty, runs[agentID] == nil, let agent = agent(agentID) else { return nil }
 
         var conversation: Conversation
         if newConversationTitle != nil, !self.conversation(for: agentID).messages.isEmpty {
@@ -298,6 +303,7 @@ final class AgentStore: ObservableObject {
         replace(conversation, agentID: agentID)
         persistThreads(agentID)
         start(agent: agent, text: message.fullText, question: message.text, history: history, conversationID: conversation.id, replyID: reply.id, config: config)
+        return conversation.id
     }
 
     /// Asks again after a failed reply.
@@ -458,7 +464,8 @@ final class AgentStore: ObservableObject {
         dropEmptyReply(id, conversationID: conversationID)
         persistThreads(id)
         if received { celebrate(id) }
-        if visibleAgentID != id || current[id] != conversationID {
+        let onScreen = (visibleAgentID == id && current[id] == conversationID) || watched.contains(conversationID)
+        if !onScreen {
             unread.insert(id)
             unreadConversation[id] = conversationID
         }
@@ -472,7 +479,7 @@ final class AgentStore: ObservableObject {
         }
     }
 
-    private func conversation(_ conversationID: UUID, agentID: UUID) -> Conversation? {
+    func conversation(_ conversationID: UUID, agentID: UUID) -> Conversation? {
         threads[agentID]?.first { $0.id == conversationID }
     }
 
