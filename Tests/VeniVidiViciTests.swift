@@ -624,6 +624,30 @@ final class ConversationTests: XCTestCase {
         XCTAssertEqual(store.history(for: first.id).count, 2)
     }
 
+    func testTheSummaryRequestCarriesTheQuestionAndEveryAnswer() {
+        let request = Round.summaryRequest(
+            question: "Tabs or spaces?\nBe honest.",
+            answers: [(name: "Owl", text: "Spaces."), (name: "Fox", text: "Tabs.")],
+            portuguese: false
+        )
+        XCTAssertTrue(request.contains("> Tabs or spaces?\n> Be honest."))
+        XCTAssertTrue(request.contains("## Owl\n\nSpaces.\n\n## Fox\n\nTabs."))
+        XCTAssertTrue(request.hasSuffix("Be brief."))
+        XCTAssertTrue(Round.summaryRequest(question: "Q", answers: [], portuguese: true).hasSuffix("Sê breve."))
+    }
+
+    func testOnlyTheFirstAnswerOfAConversationIsTheAnswerToItsQuestion() {
+        var conversation = Conversation()
+        conversation.messages = [
+            ChatMessage(role: .user, text: "Question"),
+            ChatMessage(role: .agent, text: "Answer"),
+            ChatMessage(role: .user, text: "And then?"),
+            ChatMessage(role: .agent, text: "Later answer"),
+        ]
+        XCTAssertEqual(conversation.firstAnswer.map(\.text), ["Answer"])
+        XCTAssertTrue(Conversation().firstAnswer.isEmpty)
+    }
+
     func testAConversationCanBeCopiedAsMarkdown() {
         var conversation = Conversation()
         conversation.title = "Plan"

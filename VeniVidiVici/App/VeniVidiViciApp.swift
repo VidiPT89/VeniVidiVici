@@ -188,6 +188,20 @@ struct Round: Equatable {
     var question: String
     /// The agents asked, in order, each with the conversation its answer goes into.
     var seats: [Seat]
+    /// The agent asked to compare the answers, once there is one.
+    var summary: Seat?
+
+    /// What the agent comparing the answers is asked.
+    static func summaryRequest(question: String, answers: [(name: String, text: String)], portuguese: Bool) -> String {
+        let opening = portuguese
+            ? "Fiz esta pergunta a vários agents:"
+            : "I asked several agents this question:"
+        let closing = portuguese
+            ? "Compara as respostas: diz em que concordam, em que diferem e o que recomendas. Sê breve."
+            : "Compare the answers: say where they agree, where they differ and what you recommend. Be brief."
+        let body = answers.map { "## \($0.name)\n\n\($0.text)" }.joined(separator: "\n\n")
+        return "\(opening)\n\n> \(question.replacingOccurrences(of: "\n", with: "\n> "))\n\n\(body)\n\n\(closing)"
+    }
 
     struct Seat: Equatable, Identifiable {
         var agentID: UUID

@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 enum AppLanguage: String, CaseIterable, Identifiable {
@@ -64,6 +65,26 @@ final class AppSettings: ObservableObject {
     /// Shows the squad in the menu bar, so it stays at hand with the window closed.
     @Published var menuBarIcon: Bool {
         didSet { defaults.set(menuBarIcon, forKey: Keys.menuBarIcon) }
+    }
+
+    /// True when macOS opens the app as the user logs in. macOS keeps this, not the app.
+    @Published private(set) var opensAtLogin = SMAppService.mainApp.status == .enabled
+    /// Set when macOS refused the last change.
+    @Published private(set) var loginItemFailed = false
+
+    /// Asks macOS to open the app at login, or to stop doing so.
+    func setOpensAtLogin(_ wanted: Bool) {
+        do {
+            if wanted {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            loginItemFailed = false
+        } catch {
+            loginItemFailed = true
+        }
+        opensAtLogin = SMAppService.mainApp.status == .enabled
     }
 
     init(defaults: UserDefaults = .standard) {

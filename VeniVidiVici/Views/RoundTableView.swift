@@ -69,13 +69,21 @@ struct RoundTableView: View {
             draft = message
             try? await Task.sleep(for: .seconds(1))
             ask()
+            // `-previewSummary 3` then asks that agent to compare the answers.
+            guard let index = defaults.object(forKey: "previewSummary") as? Int ?? Int(defaults.string(forKey: "previewSummary") ?? ""),
+                  store.agents.indices.contains(index) else { return }
+            while let round = navigation.round, round.seats.contains(where: { store.isRunning($0.agentID) }) {
+                try? await Task.sleep(for: .seconds(1))
+            }
+            if let round = navigation.round { summarise(round, with: store.agents[index]) }
         }
         #endif
     }
 
     /// Answers shown here are read as they arrive.
     private func watch() {
-        store.watch(Set(navigation.round?.seats.map(\.conversationID) ?? []))
+        let round = navigation.round
+        store.watch(Set((round?.seats ?? []).map(\.conversationID) + [round?.summary?.conversationID].compactMap { $0 }))
     }
 
     private var invitations: some View {
@@ -183,7 +191,53 @@ struct RoundTableView: View {
                     }
                 }
             }
+            summary(round)
         }
+    }
+
+    /// The answers that arrived, with who gave them.
+    private func given(_ round: Round) -> [(name: String, text: String)] {
+        round.seats.compactMap { seat in
+            guard let agent = store.agent(seat.agentID),
+                  let reply = store.conversation(seat.conversationID, agentID: seat.agentID)?
+                      .firstAnswer.last(where: { $0.role == .agent && !$0.text.isEmpty }) else { return nil }
+            return (agent.name, reply.text)
+        }
+    }
+
+    @ViewBuilder
+    private func summary(_ round: Round) -> some View {
+        if let seat = round.summary, let agent = store.agent(seat.agentID) {
+            SectionLabel(text: settings.t("Summary", "Síntese"))
+                .padding(.top, 6)
+            SeatCard(agent: agent, conversationID: seat.conversationID)
+        } else if round.summary == nil,
+                  given(round).count > 1,
+                  !round.seats.contains(where: { store.runs[$0.agentID]?.conversationID == $0.conversationID }) {
+            Menu {
+                ForEach(store.agents.filter { !store.isRunning($0.id) }) { agent in
+                    Button(agent.name) { summarise(round, with: agent) }
+                }
+            } label: {
+                Label(settings.t("Compare the answers with…", "Comparar as respostas com…"), systemImage: "text.badge.checkmark")
+                    .font(Theme.body(13, weight: .semibold))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .padding(.top, 4)
+            .help(settings.t(
+                "One agent reads every answer and says where they agree, where they differ and what it recommends.",
+                "Um agent lê todas as respostas e diz em que concordam, em que diferem e o que recomenda."
+            ))
+        }
+    }
+
+    private func summarise(_ round: Round, with agent: Agent) {
+        let request = Round.summaryRequest(question: round.question, answers: given(round), portuguese: settings.language == .pt)
+        let title = settings.t("Summary", "Síntese") + " · " + Conversation.title(from: round.question)
+        guard navigation.round == round,
+              let conversation = store.send(request, to: agent.id, config: settings.engineConfig, newConversationTitle: title) else { return }
+        navigation.round?.summary = Round.Seat(agentID: agent.id, conversationID: conversation)
     }
 }
 
@@ -198,7 +252,7 @@ private struct SeatCard: View {
     var body: some View {
         let conversation = store.conversation(conversationID, agentID: agent.id)
         // Only what answers the table's question: the conversation may have gone on since.
-        let answer = Array((conversation?.messages ?? []).dropFirst().prefix { $0.role != .user })
+        let answer = conversation?.firstAnswer ?? []
         let wentOn = (conversation?.messages.filter { $0.role == .user }.count ?? 0) > 1
         let running = store.runs[agent.id]?.conversationID == conversationID && !wentOn
         let reply = answer.last { $0.role == .agent && !$0.text.isEmpty }

@@ -140,6 +140,11 @@ struct Conversation: Identifiable, Codable, Equatable {
             ?? Conversation.title(from: messages.first { $0.role == .user }?.text ?? "")
     }
 
+    /// What came back for the first question, before the conversation went on.
+    var firstAnswer: [ChatMessage] {
+        Array(messages.dropFirst().prefix { $0.role != .user })
+    }
+
     /// The whole conversation as Markdown, to paste somewhere else.
     func markdown(agentName: String, ownerName: String) -> String {
         var parts: [String] = title.isEmpty ? [] : ["# " + title]

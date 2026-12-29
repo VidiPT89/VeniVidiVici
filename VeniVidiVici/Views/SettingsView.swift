@@ -48,18 +48,30 @@ struct SettingsView: View {
                         )
                     }
 
-                    section(settings.t("Menu bar", "Barra de menus"), symbol: "menubar.rectangle") {
+                    section(settings.t("In the background", "Em segundo plano"), symbol: "menubar.rectangle") {
                         VStack(alignment: .leading, spacing: 6) {
                             Toggle(settings.t("Show the squad in the menu bar", "Mostrar o esquadrão na barra de menus"), isOn: $settings.menuBarIcon)
                                 .toggleStyle(.switch)
                                 .font(Theme.body(13, weight: .semibold))
                                 .foregroundStyle(Theme.text)
-                            Text(settings.t(
-                                "Daily routines keep running with the window closed, as long as the app has not been quit.",
-                                "As rotinas diárias continuam a correr com a janela fechada, desde que não saias da app."
+                            Toggle(settings.t("Open VeniVidiVici at login", "Abrir o VeniVidiVici ao iniciar sessão"), isOn: Binding(
+                                get: { settings.opensAtLogin },
+                                set: { settings.setOpensAtLogin($0) }
                             ))
+                            .toggleStyle(.switch)
+                            .font(Theme.body(13, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            Text(settings.loginItemFailed
+                                ? settings.t(
+                                    "macOS did not accept the change. Move the app to the Applications folder and try again, or change it in System Settings, General, Login Items.",
+                                    "O macOS não aceitou a alteração. Move a app para a pasta Aplicações e tenta de novo, ou altera em Definições do Sistema, Geral, Itens de início de sessão."
+                                )
+                                : settings.t(
+                                    "Daily routines keep running with the window closed, as long as the app has not been quit. Opening at login means they do not depend on you opening it.",
+                                    "As rotinas diárias continuam a correr com a janela fechada, desde que não saias da app. Abrir ao iniciar sessão faz com que não dependam de a abrires."
+                                ))
                             .font(Theme.body(12))
-                            .foregroundStyle(Theme.muted)
+                            .foregroundStyle(settings.loginItemFailed ? Theme.danger : Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                         }
                     }
