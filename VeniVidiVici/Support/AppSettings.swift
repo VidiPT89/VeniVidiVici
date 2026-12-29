@@ -76,6 +76,32 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(menuBarIcon, forKey: Keys.menuBarIcon) }
     }
 
+    /// Posts a macOS notification when an agent answers while the app is not in front.
+    @Published private(set) var notifications: Bool {
+        didSet { defaults.set(notifications, forKey: Keys.notifications) }
+    }
+    /// Set when macOS said the app may not post notifications.
+    @Published private(set) var notificationsDenied = false
+
+    /// Turns notifications on, after asking macOS, or off.
+    func setNotifications(_ wanted: Bool) {
+        guard wanted else {
+            notifications = false
+            notificationsDenied = false
+            return
+        }
+        Task {
+            let allowed = await ReplyNotifier.askPermission()
+            notifications = allowed
+            notificationsDenied = !allowed
+        }
+    }
+
+    /// Brings the app to the front from anywhere with a keyboard shortcut.
+    @Published var globalShortcut: Bool {
+        didSet { defaults.set(globalShortcut, forKey: Keys.globalShortcut) }
+    }
+
     /// True when macOS opens the app as the user logs in. macOS keeps this, not the app.
     @Published private(set) var opensAtLogin = SMAppService.mainApp.status == .enabled
     /// Set when macOS refused the last change.
@@ -108,6 +134,8 @@ final class AppSettings: ObservableObject {
         appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
         vaultPath = defaults.string(forKey: Keys.vaultPath) ?? ""
         withoutNotes = defaults.bool(forKey: Keys.withoutNotes)
+        notifications = defaults.bool(forKey: Keys.notifications)
+        globalShortcut = defaults.bool(forKey: Keys.globalShortcut)
         claudePath = defaults.string(forKey: Keys.claudePath) ?? ""
         ollamaURL = defaults.string(forKey: Keys.ollamaURL) ?? "http://localhost:11434"
         menuBarIcon = defaults.object(forKey: Keys.menuBarIcon) as? Bool ?? true
@@ -188,6 +216,8 @@ final class AppSettings: ObservableObject {
         static let ollamaURL = "ollamaURL"
         static let menuBarIcon = "menuBarIcon"
         static let withoutNotes = "withoutNotes"
+        static let notifications = "notifications"
+        static let globalShortcut = "globalShortcut"
     }
 }
 

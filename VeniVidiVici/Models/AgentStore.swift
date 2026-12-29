@@ -51,6 +51,8 @@ final class AgentStore: ObservableObject {
 
     /// Conversations shown side by side at the round table, whose replies are read as they arrive.
     private(set) var watched: Set<UUID> = []
+    /// Called when an agent answers in a conversation that is not on screen.
+    var onReplyOffScreen: ((_ agentID: UUID, _ conversationID: UUID) -> Void)?
 
     /// Says which conversations the round table is showing. Their replies stop counting as unread.
     func watch(_ conversations: Set<UUID>) {
@@ -484,6 +486,7 @@ final class AgentStore: ObservableObject {
         if !onScreen {
             unread.insert(id)
             unreadConversation[id] = conversationID
+            if received { onReplyOffScreen?(id, conversationID) }
         }
     }
 

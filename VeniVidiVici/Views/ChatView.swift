@@ -417,6 +417,12 @@ private struct PreviousVersionChip: View {
                 "This note already existed. A copy from before the change was kept.",
                 "Esta nota já existia. Ficou guardada uma cópia de antes da alteração."
             ))
+            #if DEBUG
+            // `-previewRestore YES` restores straight away, for checking the whole path while developing.
+            .task {
+                if UserDefaults.standard.bool(forKey: "previewRestore") { restore() }
+            }
+            #endif
             .confirmationDialog(
                 settings.t("Restore the earlier version of \(path)?", "Repor a versão anterior de \(path)?"),
                 isPresented: $confirming

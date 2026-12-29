@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var ollamaStatus: OllamaStatus = .checking
     @State private var createFailed = false
+    @State private var shortcutFailed = false
 
     private enum OllamaStatus: Equatable {
         case checking, offline
@@ -62,6 +63,37 @@ struct SettingsView: View {
                             .toggleStyle(.switch)
                             .font(Theme.body(13, weight: .semibold))
                             .foregroundStyle(Theme.text)
+                            Toggle(settings.t("Notify me when an agent answers in the background", "Avisar-me quando um agent responde em segundo plano"), isOn: Binding(
+                                get: { settings.notifications },
+                                set: { settings.setNotifications($0) }
+                            ))
+                            .toggleStyle(.switch)
+                            .font(Theme.body(13, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            if settings.notificationsDenied {
+                                Text(settings.t(
+                                    "macOS is not letting VeniVidiVici notify you. Allow it in System Settings, Notifications.",
+                                    "O macOS não está a deixar o VeniVidiVici avisar-te. Autoriza em Definições do Sistema, Notificações."
+                                ))
+                                .font(Theme.body(12))
+                                .foregroundStyle(Theme.danger)
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Toggle(settings.t("Bring the app to the front with \(GlobalShortcut.label)", "Trazer a app para a frente com \(GlobalShortcut.label)"), isOn: Binding(
+                                get: { settings.globalShortcut },
+                                set: { wanted in
+                                    shortcutFailed = !GlobalShortcut.set(enabled: wanted)
+                                    settings.globalShortcut = wanted && !shortcutFailed
+                                }
+                            ))
+                            .toggleStyle(.switch)
+                            .font(Theme.body(13, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                            if shortcutFailed {
+                                Text(settings.t("Another app is already using that shortcut.", "Outra app já está a usar esse atalho."))
+                                    .font(Theme.body(12))
+                                    .foregroundStyle(Theme.danger)
+                            }
                             Text(settings.loginItemFailed
                                 ? settings.t(
                                     "macOS did not apply the change. Move the app to the Applications folder and try again, or allow it in System Settings, General, Login Items.",

@@ -36,7 +36,7 @@
 - ✅ Attach notes, text files and PDFs by dropping them on the conversation
 - ✅ Daily routines: an agent can do one thing by itself every day at a set time, while the app is running, even with the window closed
 - ✅ The squad in the menu bar: who is working, who has an answer waiting, and one click to open any agent
-- ✅ Optional opening at login
+- ✅ Optional opening at login, notifications when an agent answers in the background, and a shortcut (`⌃⌥⌘V`) to bring the app to the front from anywhere
 - ✅ Ollama agents find notes by meaning when an embedding model such as `nomic-embed-text` is installed
 - ✅ Duplicate, export and import agents as files
 - ✅ **Save to brain** files any answer in the vault's `inbox/`, never replacing an existing note
@@ -64,13 +64,18 @@
 ### Prerequisites
 
 - macOS 14 or later
-- Xcode 15 or later, with command line tools selected
-- [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`
+- To build from source: Xcode 15 or later, with command line tools selected, and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
 - At least one engine:
   - [Claude Code](https://claude.com/claude-code), installed and signed in from the Terminal
   - [Ollama](https://ollama.com), running, with at least one chat model pulled
 
-### Installation
+### Download
+
+Get `VeniVidiVici.zip` from the [latest release](https://github.com/VidiPT89/VeniVidiVici/releases/latest), unzip it and move **VeniVidiVici** to the Applications folder.
+
+The app is not notarised by Apple, so macOS blocks it the first time. Open it once, then go to **System Settings**, **Privacy & Security**, and choose **Open Anyway**.
+
+### Build from source
 
 ```bash
 git clone https://github.com/VidiPT89/VeniVidiVici.git
@@ -90,7 +95,7 @@ For development, run `xcodegen generate` and open `VeniVidiVici.xcodeproj`.
 4. Click an agent to talk to it. `Return` sends the message and **Stop** interrupts an answer.
 5. **New conversation** (`⇧⌘N`) starts over with the same agent and keeps the earlier ones in **History**. Right-click an agent to edit, duplicate, export, move up or down, or delete it.
 6. Drop notes, text files or PDFs on a conversation, or use the paperclip, to hand them to the agent with your next message. Up to five files, each cut at 40,000 characters.
-7. In the agent editor, turn on **Daily routine** to have the agent run one instruction by itself once a day. It runs in a conversation of its own, at that time or as soon as the app is opened afterwards. Closing the window does not stop routines; quitting the app does. If the Second Brain folder is not there, as with an unplugged disk, routines that use the notes wait for it. In Settings, the menu bar icon can be turned off and the app can be set to open at login, so routines do not depend on you opening it.
+7. In the agent editor, turn on **Daily routine** to have the agent run one instruction by itself once a day. It runs in a conversation of its own, at that time or as soon as the app is opened afterwards. Closing the window does not stop routines; quitting the app does. If the Second Brain folder is not there, as with an unplugged disk, routines that use the notes wait for it. In Settings, the menu bar icon can be turned off and the app can be set to open at login, so routines do not depend on you opening it. Settings also has notifications for answers that arrive while the app is not in front (clicking one opens that conversation) and the `⌃⌥⌘V` shortcut; both are off until you turn them on.
 8. **Round table** (`⇧⌘R`) asks the agents you choose the same question. Each one answers in a conversation of its own, which **Open** continues. Busy agents sit that question out. Once two or more have answered, **Compare the answers with…** asks an agent of your choice where they agree, where they differ and what it recommends.
 9. `⌘1` to `⌘9` jump to an agent and `⌘0` returns to the squad. Right-click a conversation in **History** to copy it as Markdown.
 

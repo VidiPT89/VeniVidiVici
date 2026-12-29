@@ -9,6 +9,9 @@ final class AppModel {
     let settings = AppSettings()
     let store = AgentStore()
     let navigation = Navigation()
+    private let notifier = ReplyNotifier()
+    /// Opens a main window. Given by the first window, and still good after it closes.
+    var openMainWindow: (() -> Void)?
     private var observers: [NSObjectProtocol] = []
 
     private init() {
@@ -35,6 +38,21 @@ final class AppModel {
         })
         // While the tests run inside the app, nobody's real routine should start.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        notifier.start()
+        notifier.open = { [weak self] agentID, conversationID in
+            guard let self, self.store.agent(agentID) != nil else { return }
+            self.store.selectConversation(conversationID, agentID: agentID)
+            self.navigation.selectedAgentID = agentID
+            self.showWindow()
+        }
+        store.onReplyOffScreen = { [weak self] agentID, conversationID in
+            self?.announce(agentID, conversationID)
+        }
+        GlobalShortcut.action = { [weak self] in self?.showWindow() }
+        if settings.globalShortcut { GlobalShortcut.set(enabled: true) }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "previewReopen") { previewReopen() }
+        #endif
         Task { [weak self] in
             // Looks every half minute for daily routines whose time has come, window or no window.
             try? await Task.sleep(for: .seconds(5))
@@ -48,6 +66,46 @@ final class AppModel {
     private static func isMain(_ window: NSWindow) -> Bool {
         window.identifier?.rawValue.hasPrefix(MenuBarSquad.windowID) == true
     }
+
+    /// Brings the app to the front, opening a window when there is none.
+    func showWindow(activating: Bool = true) {
+        if activating { NSApp.activate(ignoringOtherApps: true) }
+        if let window = NSApp.windows.first(where: { AppModel.isMain($0) && ($0.isVisible || $0.isMiniaturized) }) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            if activating { window.makeKeyAndOrderFront(nil) }
+        } else {
+            openMainWindow?()
+        }
+    }
+
+    /// Posts a notification for a reply nobody is looking at.
+    private func announce(_ agentID: UUID, _ conversationID: UUID) {
+        guard settings.notifications, !NSApp.isActive, let agent = store.agent(agentID),
+              let reply = store.conversation(conversationID, agentID: agentID)?
+                  .messages.last(where: { $0.role == .agent && !$0.text.isEmpty }) else { return }
+        notifier.post(agentID: agentID, conversationID: conversationID, title: agent.name, reply: reply.text)
+    }
+
+    #if DEBUG
+    /// `-previewReopen YES` closes the window, asks for it back and writes what happened next to the data folder.
+    private func previewReopen() {
+        Task {
+            try? await Task.sleep(for: .seconds(6))
+            let open: @MainActor () -> Int = { NSApp.windows.filter { AppModel.isMain($0) && $0.isVisible }.count }
+            let before = open()
+            NSApp.windows.filter(AppModel.isMain).forEach { $0.close() }
+            try? await Task.sleep(for: .seconds(2))
+            let closed = open()
+            let watching = store.visibleAgentID != nil
+            showWindow(activating: false)
+            try? await Task.sleep(for: .seconds(3))
+            let shortcut = GlobalShortcut.set(enabled: true)
+            GlobalShortcut.set(enabled: settings.globalShortcut)
+            let report = "before=\(before) closed=\(closed) watchingAfterClose=\(watching) reopened=\(open()) shortcut=\(shortcut)\n"
+            try? Data(report.utf8).write(to: AgentStore.supportFolder.appendingPathComponent("reopen.txt"))
+        }
+    }
+    #endif
 
     /// Starts the daily routines whose time has come.
     func runRoutines() {
@@ -235,6 +293,7 @@ final class Navigation: ObservableObject {
 
 struct RootView: View {
     @EnvironmentObject private var navigation: Navigation
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         ZStack {
@@ -251,6 +310,11 @@ struct RootView: View {
         }
         .background(Theme.background)
         .tint(Theme.accent)
+        // Kept for when no window is left to ask: a notification or the shortcut can still open one.
+        .onAppear {
+            let openWindow = openWindow
+            AppModel.shared.openMainWindow = { openWindow(id: MenuBarSquad.windowID) }
+        }
     }
 }
 

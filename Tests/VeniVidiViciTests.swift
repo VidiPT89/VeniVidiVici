@@ -821,6 +821,45 @@ final class ConversationTests: XCTestCase {
         XCTAssertTrue(store.unread.isEmpty)
     }
 
+    func testRepliesOffScreenAreAnnouncedAndFailuresAreNot() async throws {
+        // A stand-in for the engine: it answers one word, whatever it is asked.
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let engine = folder.appendingPathComponent("engine.sh")
+        let line = #"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Done"}}}"#
+        try "#!/bin/sh\ncat > /dev/null\necho '\(line)'\n".write(to: engine, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: engine.path)
+        let answering = EngineConfig(vaultPath: nil, claudePath: engine.path, ollamaURL: "", language: .en)
+        // The engine works in a folder under the app's data: keep that inside the test's own folder.
+        UserDefaults.standard.set(folder.path, forKey: "dataFolder")
+        defer { UserDefaults.standard.removeObject(forKey: "dataFolder") }
+
+        let store = AgentStore(folder: folder)
+        let agent = hired(store)
+        var announced: [UUID] = []
+        store.onReplyOffScreen = { agentID, _ in announced.append(agentID) }
+        store.send("Question", to: agent.id, config: answering)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.conversation(for: agent.id).messages.last?.text, "Done")
+        XCTAssertEqual(announced, [agent.id])
+        // On screen, nothing is announced.
+        store.visibleAgentID = agent.id
+        store.send("Again", to: agent.id, config: answering)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(announced, [agent.id])
+        // A failure is not an answer.
+        store.visibleAgentID = nil
+        store.send("Once more", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(announced, [agent.id])
+    }
+
+    func testANotificationShowsTheStartOfTheReplyOnOneLine() {
+        XCTAssertEqual(ReplyNotifier.preview(of: "First line.\n\n- second   line"), "First line. - second line")
+        let long = ReplyNotifier.preview(of: String(repeating: "word ", count: 100), limit: 20)
+        XCTAssertEqual(long.count, 20)
+        XCTAssertTrue(long.hasSuffix("…"))
+    }
+
     func testAFollowUpInARoundTableConversationStillCountsAsUnread() async throws {
         let store = AgentStore(folder: folder)
         let agent = hired(store)
