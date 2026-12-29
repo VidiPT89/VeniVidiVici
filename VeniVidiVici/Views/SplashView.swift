@@ -11,14 +11,6 @@ struct SplashView: View {
 
     private static let duration = 4.2
 
-    private let cast: [(Species, Double, Double)] = [
-        (.robot, 0.54, 0.08),
-        (.cat, 0.07, 0.93),
-        (.wizard, 0.72, 0.12),
-        (.alien, 0.38, 0.88),
-        (.ghost, 0.60, 0.45),
-    ]
-
     var body: some View {
         ZStack {
             PixelBackdrop(density: 110, intensity: 1.3)
@@ -53,27 +45,18 @@ struct SplashView: View {
             VStack(spacing: 0) {
                 Spacer(minLength: 20)
 
-                HStack(alignment: .bottom, spacing: pixel * 2.2) {
-                    ForEach(Array(cast.enumerated()), id: \.offset) { index, member in
-                        let arrival = ease((elapsed - 0.9 - Double(index) * 0.16) / 0.5)
-                        PixelAvatar(
-                            species: member.0,
-                            hue: member.1,
-                            accentHue: member.2,
-                            mood: elapsed > 2.3 && elapsed < 3.4 ? .happy : .idle,
-                            size: pixel * 9.6
-                        )
-                        .offset(y: (1 - arrival) * -70)
-                        .opacity(min(1, arrival * 1.6))
-                    }
-                }
-                .allowsHitTesting(false)
-                .padding(.bottom, pixel * 3.4)
+                let arrival = ease((elapsed - 0.15) / 0.6)
+                AppLogo(size: pixel * 26)
+                    .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
+                    .scaleEffect(0.6 + 0.4 * arrival)
+                    .opacity(min(1, arrival * 1.6))
+                    .allowsHitTesting(false)
+                    .padding(.bottom, pixel * 3.4)
 
                 HStack(spacing: pixel * 3) {
-                    PixelWord(word: "VENI", color: Theme.gold, pixel: pixel, progress: phase(elapsed, from: 0.25, over: 0.6))
-                    PixelWord(word: "VIDI", color: Theme.pink, pixel: pixel, progress: phase(elapsed, from: 0.75, over: 0.6))
-                    PixelWord(word: "VICI", color: Theme.mint, pixel: pixel, progress: phase(elapsed, from: 1.25, over: 0.6))
+                    PixelWord(word: "VENI", color: Theme.gold, pixel: pixel, progress: phase(elapsed, from: 0.7, over: 0.6))
+                    PixelWord(word: "VIDI", color: Theme.pink, pixel: pixel, progress: phase(elapsed, from: 1.1, over: 0.6))
+                    PixelWord(word: "VICI", color: Theme.mint, pixel: pixel, progress: phase(elapsed, from: 1.5, over: 0.6))
                 }
                 .allowsHitTesting(false)
                 .accessibilityElement()
@@ -133,6 +116,19 @@ struct SplashView: View {
         let x = min(1, max(0, value))
         let overshoot = 1.70158
         return 1 + (overshoot + 1) * pow(x - 1, 3) + overshoot * pow(x - 1, 2)
+    }
+}
+
+/// The app's logo.
+struct AppLogo: View {
+    var size: CGFloat = 64
+
+    var body: some View {
+        Image("Logo")
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 

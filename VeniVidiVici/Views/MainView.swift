@@ -65,6 +65,11 @@ private struct Sidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            AppLogo(size: 54)
+                .padding(.top, 44)
+                .padding(.horizontal, 18)
+                .padding(.bottom, 12)
+
             HStack(spacing: 5) {
                 PixelWord(word: "VENI", color: Theme.gold, pixel: 2.6)
                 PixelWord(word: "VIDI", color: Theme.pink, pixel: 2.6)
@@ -72,7 +77,6 @@ private struct Sidebar: View {
             }
             .accessibilityElement()
             .accessibilityLabel("VeniVidiVici")
-            .padding(.top, 46)
             .padding(.horizontal, 18)
             .padding(.bottom, 22)
 

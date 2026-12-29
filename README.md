@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/icon.png" width="128" alt="VeniVidiVici logo: a yellow pixel robot on a night sky"></p>
+<p align="center"><img src="docs/icon.png" width="128" alt="VeniVidiVici logo: three pixel robots in front of a golden V, with laurels, stars and an open book"></p>
 
 # 👾 VeniVidiVici
 

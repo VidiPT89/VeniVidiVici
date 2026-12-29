@@ -1,90 +1,77 @@
-"""Draws the app icon: the robot of the squad on a night-sky tile."""
+"""Builds every size of the app icon and logo from docs/VeniVidiVici_icon.jpeg.
+
+Usage: python3 scripts/make_icon.py
+Writes the app icon set, the in-app logo and docs/icon.png.
+"""
 import os
-import sys
 from PIL import Image, ImageDraw
 
-ROBOT = [
-    ".......AA.......",
-    ".......OO.......",
-    "..OOOOOOOOOOOO..",
-    "..OBBBBBBBBBBO..",
-    "..OBHHBBBBBBBO..",
-    "..OBeeBBBBeeBO..",
-    "..OBeeBBBBeeBO..",
-    "..OBBBBBBBBBBO..",
-    "..OBBmmmmmmBBO..",
-    "..OOOOOOOOOOOO..",
-    ".AOSBBBBBBBBSOA.",
-    ".AOSBBAABBBBSOA.",
-    "..OSSSSSSSSSSO..",
-    "..OOOOOOOOOOOO..",
-    "...LL......RR...",
-    "...LL......RR...",
-]
-COLORS = {
-    "O": (26, 21, 48), "B": (255, 201, 61), "S": (214, 150, 20), "H": (255, 238, 180),
-    "A": (255, 107, 157), "m": (26, 21, 48), "L": (26, 21, 48), "R": (26, 21, 48),
-}
-STARS = [(0.16, 0.2, "A"), (0.82, 0.16, "M"), (0.86, 0.62, "A"), (0.13, 0.7, "M"), (0.72, 0.84, "W"), (0.3, 0.12, "W")]
-STAR_COLORS = {"A": (255, 107, 157), "M": (79, 227, 200), "W": (244, 241, 255)}
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SOURCE = os.path.join(ROOT, "docs", "VeniVidiVici_icon.jpeg")
+ASSETS = os.path.join(ROOT, "VeniVidiVici", "Assets.xcassets")
+# The middle of the artwork (the V and the three robots), for sizes too small to show the whole crest.
+CLOSE_UP = (0.20, 0.20, 0.80, 0.80)
 
 
-def draw(size):
+def rounded(image, radius_share):
+    """The image with rounded corners."""
+    side = image.size[0]
     scale = 4
-    side = size * scale
-    image = Image.new("RGBA", (side, side), (0, 0, 0, 0))
-    tile = Image.new("RGBA", (side, side), (0, 0, 0, 0))
-    pen = ImageDraw.Draw(tile)
-    margin = int(side * 0.098)
-    box = (margin, margin, side - margin, side - margin)
-    for y in range(box[1], box[3]):
-        t = (y - box[1]) / (box[3] - box[1])
-        color = tuple(int(a + (b - a) * t) for a, b in zip((52, 36, 122), (13, 10, 28)))
-        pen.line([(box[0], y), (box[2], y)], fill=color + (255,))
-    mask = Image.new("L", (side, side), 0)
-    ImageDraw.Draw(mask).rounded_rectangle(box, radius=int((box[2] - box[0]) * 0.225), fill=255)
-    image.paste(tile, (0, 0), mask)
-
-    pen = ImageDraw.Draw(image)
-    inner = box[2] - box[0]
-    star = max(scale, int(inner * 0.028))
-    for x, y, key in STARS:
-        left = box[0] + int(inner * x)
-        top = box[1] + int(inner * y)
-        pen.rectangle((left, top, left + star, top + star), fill=STAR_COLORS[key] + (230,))
-
-    pixel = int(inner * 0.72) // 16
-    left = box[0] + (inner - pixel * 16) // 2
-    top = box[1] + (inner - pixel * 16) // 2 + pixel // 2
-    for row, line in enumerate(ROBOT):
-        for column, cell in enumerate(line):
-            if cell == ".":
-                continue
-            if cell == "e":
-                inner_side = column in (5, 10)
-                color = (26, 21, 48) if inner_side else (255, 255, 255)
-            else:
-                color = COLORS[cell]
-            pen.rectangle(
-                (left + column * pixel, top + row * pixel, left + (column + 1) * pixel - 1, top + (row + 1) * pixel - 1),
-                fill=color + (255,),
-            )
-    return image.resize((size, size), Image.LANCZOS)
+    mask = Image.new("L", (side * scale, side * scale), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (0, 0, side * scale - 1, side * scale - 1), radius=int(side * scale * radius_share), fill=255
+    )
+    result = image.convert("RGBA")
+    result.putalpha(mask.resize((side, side), Image.LANCZOS))
+    return result
 
 
-def main(folder):
-    os.makedirs(folder, exist_ok=True)
-    entries = []
-    for points in (16, 32, 128, 256, 512):
-        for factor in (1, 2):
-            name = f"icon_{points}x{points}{'@2x' if factor == 2 else ''}.png"
-            draw(points * factor).save(os.path.join(folder, name))
-            entries.append(
-                f'    {{ "idiom" : "mac", "scale" : "{factor}x", "size" : "{points}x{points}", "filename" : "{name}" }}'
-            )
+def tile(source, size):
+    """A Mac icon: the artwork on a rounded tile with the usual margin around it."""
+    art = source
+    if size <= 64:
+        width, height = source.size
+        art = source.crop(tuple(int(share * (width if index % 2 == 0 else height)) for index, share in enumerate(CLOSE_UP)))
+    inner = max(1, round(size * 824 / 1024))
+    piece = rounded(art.resize((inner, inner), Image.LANCZOS), 0.225)
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    offset = (size - inner) // 2
+    canvas.paste(piece, (offset, offset), piece)
+    return canvas
+
+
+def write_set(folder, entries):
     with open(os.path.join(folder, "Contents.json"), "w") as handle:
         handle.write('{\n  "images" : [\n' + ",\n".join(entries) + '\n  ],\n  "info" : { "author" : "xcode", "version" : 1 }\n}\n')
 
 
+def main():
+    source = Image.open(SOURCE).convert("RGB")
+
+    icons = os.path.join(ASSETS, "AppIcon.appiconset")
+    os.makedirs(icons, exist_ok=True)
+    entries = []
+    for points in (16, 32, 128, 256, 512):
+        for factor in (1, 2):
+            name = f"icon_{points}x{points}{'@2x' if factor == 2 else ''}.png"
+            tile(source, points * factor).save(os.path.join(icons, name))
+            entries.append(
+                f'    {{ "idiom" : "mac", "scale" : "{factor}x", "size" : "{points}x{points}", "filename" : "{name}" }}'
+            )
+    write_set(icons, entries)
+
+    logo = os.path.join(ASSETS, "Logo.imageset")
+    os.makedirs(logo, exist_ok=True)
+    entries = []
+    for factor in (1, 2):
+        name = f"logo@{factor}x.png"
+        side = 320 * factor
+        rounded(source.resize((side, side), Image.LANCZOS), 0.18).save(os.path.join(logo, name))
+        entries.append(f'    {{ "idiom" : "universal", "scale" : "{factor}x", "filename" : "{name}" }}')
+    write_set(logo, entries)
+
+    rounded(source.resize((512, 512), Image.LANCZOS), 0.18).save(os.path.join(ROOT, "docs", "icon.png"))
+
+
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main()

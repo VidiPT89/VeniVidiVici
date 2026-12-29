@@ -124,16 +124,19 @@ struct SettingsView: View {
                     }
 
                     section(settings.t("About", "Sobre"), symbol: "info.circle.fill") {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text("VeniVidiVici \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
-                                .font(Theme.body(13.5, weight: .bold))
-                                .foregroundStyle(Theme.text)
-                            Text("Developed by \(Credits.developer)")
-                                .font(Theme.body(13))
-                                .foregroundStyle(Theme.muted)
-                            HStack(spacing: 18) {
-                                CreditLink(label: Credits.siteLabel, symbol: "globe", url: Credits.site)
-                                CreditLink(label: Credits.githubLabel, symbol: "chevron.left.forwardslash.chevron.right", url: Credits.github)
+                        HStack(alignment: .top, spacing: 14) {
+                            AppLogo(size: 72)
+                            VStack(alignment: .leading, spacing: 7) {
+                                Text("VeniVidiVici \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
+                                    .font(Theme.body(13.5, weight: .bold))
+                                    .foregroundStyle(Theme.text)
+                                Text("Developed by \(Credits.developer)")
+                                    .font(Theme.body(13))
+                                    .foregroundStyle(Theme.muted)
+                                HStack(spacing: 18) {
+                                    CreditLink(label: Credits.siteLabel, symbol: "globe", url: Credits.site)
+                                    CreditLink(label: Credits.githubLabel, symbol: "chevron.left.forwardslash.chevron.right", url: Credits.github)
+                                }
                             }
                         }
                     }
