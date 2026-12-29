@@ -55,9 +55,15 @@ final class AgentStore: ObservableObject {
     /// Says which conversations the round table is showing. Their replies stop counting as unread.
     func watch(_ conversations: Set<UUID>) {
         watched = conversations
-        for (agentID, conversationID) in unreadConversation where conversations.contains(conversationID) {
+        for (agentID, conversationID) in unreadConversation where showsAtTable(conversationID, agentID: agentID) {
             markRead(agentID)
         }
+    }
+
+    /// The table shows only the answer to its own question: once a conversation goes on, the rest is read elsewhere.
+    private func showsAtTable(_ conversationID: UUID, agentID: UUID) -> Bool {
+        guard watched.contains(conversationID), let conversation = conversation(conversationID, agentID: agentID) else { return false }
+        return conversation.messages.filter { $0.role == .user }.count <= 1
     }
 
     /// The conversation holding the reply each unread mark is about.
@@ -474,7 +480,7 @@ final class AgentStore: ObservableObject {
         dropEmptyReply(id, conversationID: conversationID)
         persistThreads(id)
         if received { celebrate(id) }
-        let onScreen = (visibleAgentID == id && current[id] == conversationID) || watched.contains(conversationID)
+        let onScreen = (visibleAgentID == id && current[id] == conversationID) || showsAtTable(conversationID, agentID: id)
         if !onScreen {
             unread.insert(id)
             unreadConversation[id] = conversationID

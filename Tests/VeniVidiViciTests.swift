@@ -821,6 +821,21 @@ final class ConversationTests: XCTestCase {
         XCTAssertTrue(store.unread.isEmpty)
     }
 
+    func testAFollowUpInARoundTableConversationStillCountsAsUnread() async throws {
+        let store = AgentStore(folder: folder)
+        let agent = hired(store)
+        let seat = try XCTUnwrap(store.send("Question", to: agent.id, config: config, newConversationTitle: "Round table"))
+        store.watch([seat])
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertTrue(store.unread.isEmpty)
+        // The table only shows the first answer: what comes after is read in the conversation.
+        store.send("And then?", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertTrue(store.unread.contains(agent.id))
+        store.watch([seat])
+        XCTAssertTrue(store.unread.contains(agent.id))
+    }
+
     func testSavingFromTheEditorDoesNotMakeARoutineRunTwice() async throws {
         let store = AgentStore(folder: folder)
         let agent = hired(store, routine: Routine(enabled: true, hour: 0, minute: 0, prompt: "Close the day"))

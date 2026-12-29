@@ -64,8 +64,8 @@ struct SettingsView: View {
                             .foregroundStyle(Theme.text)
                             Text(settings.loginItemFailed
                                 ? settings.t(
-                                    "macOS did not accept the change. Move the app to the Applications folder and try again, or change it in System Settings, General, Login Items.",
-                                    "O macOS não aceitou a alteração. Move a app para a pasta Aplicações e tenta de novo, ou altera em Definições do Sistema, Geral, Itens de início de sessão."
+                                    "macOS did not apply the change. Move the app to the Applications folder and try again, or allow it in System Settings, General, Login Items.",
+                                    "O macOS não aplicou a alteração. Move a app para a pasta Aplicações e tenta de novo, ou autoriza em Definições do Sistema, Geral, Itens de início de sessão."
                                 )
                                 : settings.t(
                                     "Daily routines keep running with the window closed, as long as the app has not been quit. Opening at login means they do not depend on you opening it.",

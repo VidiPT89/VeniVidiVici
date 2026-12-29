@@ -14,6 +14,8 @@
 |---|---|
 | ![Introduction screen](docs/screenshots/splash.png) | ![A conversation with an agent](docs/screenshots/chat-dark.png) |
 
+![The round table: three agents answer the same question and a fourth compares them](docs/screenshots/round-table.png)
+
 ## ✨ Features
 
 - ✅ Create as many agents as you want, each with a name, a speciality and its own instructions

@@ -15,7 +15,10 @@ final class AppModel {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             // The folder may have been moved or plugged in while the app was in the background.
-            MainActor.assumeIsolated { self?.settings.refreshVault() }
+            MainActor.assumeIsolated {
+                self?.settings.refreshVault()
+                self?.settings.refreshLoginItem()
+            }
         })
         observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
             let closed = (note.object as? NSWindow).map(ObjectIdentifier.init)

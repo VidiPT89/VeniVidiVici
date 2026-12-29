@@ -207,19 +207,26 @@ struct RoundTableView: View {
 
     @ViewBuilder
     private func summary(_ round: Round) -> some View {
+        let summarising = round.summary.map { store.runs[$0.agentID]?.conversationID == $0.conversationID } ?? false
         if let seat = round.summary, let agent = store.agent(seat.agentID) {
             SectionLabel(text: settings.t("Summary", "Síntese"))
                 .padding(.top, 6)
             SeatCard(agent: agent, conversationID: seat.conversationID)
-        } else if round.summary == nil,
-                  given(round).count > 1,
-                  !round.seats.contains(where: { store.runs[$0.agentID]?.conversationID == $0.conversationID }) {
+        }
+        if !summarising,
+           given(round).count > 1,
+           !round.seats.contains(where: { store.runs[$0.agentID]?.conversationID == $0.conversationID }) {
             Menu {
                 ForEach(store.agents.filter { !store.isRunning($0.id) }) { agent in
                     Button(agent.name) { summarise(round, with: agent) }
                 }
             } label: {
-                Label(settings.t("Compare the answers with…", "Comparar as respostas com…"), systemImage: "text.badge.checkmark")
+                Label(
+                    round.summary == nil
+                        ? settings.t("Compare the answers with…", "Comparar as respostas com…")
+                        : settings.t("Compare again with…", "Comparar de novo com…"),
+                    systemImage: "text.badge.checkmark"
+                )
                     .font(Theme.body(13, weight: .semibold))
             }
             .menuStyle(.borderlessButton)
@@ -302,6 +309,11 @@ private struct SeatCard: View {
                     .font(Theme.body(12.5))
                     .foregroundStyle(Theme.danger)
                     .textSelection(.enabled)
+            }
+            if wentOn {
+                Text(settings.t("The conversation went on. Open it to read the rest.", "A conversa continuou. Abre-a para ler o resto."))
+                    .font(Theme.body(12))
+                    .foregroundStyle(Theme.muted)
             }
             if !running, reply == nil, failure == nil {
                 Text(conversation == nil

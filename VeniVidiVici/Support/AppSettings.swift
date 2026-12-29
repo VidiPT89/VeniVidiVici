@@ -83,17 +83,23 @@ final class AppSettings: ObservableObject {
 
     /// Asks macOS to open the app at login, or to stop doing so.
     func setOpensAtLogin(_ wanted: Bool) {
-        do {
+        // It may have been changed in System Settings since the app last looked.
+        if (SMAppService.mainApp.status == .enabled) != wanted {
             if wanted {
-                try SMAppService.mainApp.register()
+                try? SMAppService.mainApp.register()
             } else {
-                try SMAppService.mainApp.unregister()
+                try? SMAppService.mainApp.unregister()
             }
-            loginItemFailed = false
-        } catch {
-            loginItemFailed = true
         }
-        opensAtLogin = SMAppService.mainApp.status == .enabled
+        refreshLoginItem()
+        // Refused, or waiting for approval in System Settings.
+        loginItemFailed = opensAtLogin != wanted
+    }
+
+    /// Reads from macOS whether the app opens at login.
+    func refreshLoginItem() {
+        let enabled = SMAppService.mainApp.status == .enabled
+        if enabled != opensAtLogin { opensAtLogin = enabled }
     }
 
     init(defaults: UserDefaults = .standard) {

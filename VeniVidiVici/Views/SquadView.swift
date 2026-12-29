@@ -50,6 +50,13 @@ struct SquadView: View {
             withAnimation { appeared = true }
         }
         .task(id: settings.ollamaURL) { await lookForEngines() }
+        // Something may have been installed or fixed in Settings meanwhile.
+        .onChange(of: navigation.showingSettings) { _, showing in
+            if !showing { Task { await lookForEngines() } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await lookForEngines() }
+        }
         .animation(.easeOut(duration: 0.2), value: settings.asksForBrain)
         .animation(.easeOut(duration: 0.2), value: noEngine)
     }
@@ -65,7 +72,10 @@ struct SquadView: View {
             noEngine = false
             return
         }
-        noEngine = (try? await OllamaEngine.installedModels(at: settings.ollamaURL)) == nil
+        // Ollama counts only with a model to answer with.
+        let models = (try? await OllamaEngine.installedModels(at: settings.ollamaURL)) ?? []
+        guard !Task.isCancelled else { return }
+        noEngine = models.isEmpty
     }
 
     /// Shown until there is a Second Brain, or the owner says they want none.
