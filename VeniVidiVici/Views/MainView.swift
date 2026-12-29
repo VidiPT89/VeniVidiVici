@@ -81,15 +81,13 @@ private struct Sidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    PixelWord(word: "VENI", color: Theme.gold, pixel: 2.6)
-                    PixelWord(word: "VIDI", color: Theme.pink, pixel: 2.6)
-                    PixelWord(word: "VICI", color: Theme.mint, pixel: 2.6)
-                }
-                .accessibilityElement()
-                .accessibilityLabel("VeniVidiVici")
+            HStack(spacing: 5) {
+                PixelWord(word: "VENI", color: Theme.gold, pixel: 2.6)
+                PixelWord(word: "VIDI", color: Theme.pink, pixel: 2.6)
+                PixelWord(word: "VICI", color: Theme.mint, pixel: 2.6)
             }
+            .accessibilityElement()
+            .accessibilityLabel("VeniVidiVici")
             .padding(.top, 46)
             .padding(.horizontal, 18)
             .padding(.bottom, 22)
@@ -111,7 +109,7 @@ private struct Sidebar: View {
             }
             .padding(.horizontal, 10)
 
-            SectionLabel(text: settings.t("Agents", "Agents"))
+            SectionLabel(text: "Agents")
                 .padding(.horizontal, 18)
                 .padding(.top, 20)
                 .padding(.bottom, 8)

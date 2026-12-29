@@ -31,9 +31,7 @@ enum Theme {
     static let text = Color(light: 0x1A1530, dark: 0xF4F1FF)
     static let muted = Color(light: 0x66607F, dark: 0xA39CC8)
     static let border = Color(light: 0x1A1530, dark: 0xFFFFFF, lightAlpha: 0.11, darkAlpha: 0.10)
-    static let hairline = Color(light: 0x1A1530, dark: 0xFFFFFF, lightAlpha: 0.06, darkAlpha: 0.06)
     static let accent = Color(light: 0x5B3DF5, dark: 0x8B74FF)
-    static let accentDeep = Color(light: 0x3B22BE, dark: 0x5A41DB)
     static let onAccent = Color.white
     static let gold = Color(light: 0xD99400, dark: 0xFFC93D)
     static let pink = Color(light: 0xE0407B, dark: 0xFF6B9D)

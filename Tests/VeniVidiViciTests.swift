@@ -108,7 +108,11 @@ final class ClaudeEngineTests: XCTestCase {
     func testAWriteOnlyCountsOnceTheVaultAcceptedIt() {
         var parser = ClaudeStreamParser()
         let calls = #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"/v/inbox/a.md"}},{"type":"tool_use","id":"t2","name":"Edit","input":{"file_path":"/v/CLAUDE.md"}},{"type":"tool_use","id":"t3","name":"Read","input":{"file_path":"/v/b.md"}}]}}"#
-        XCTAssertEqual(parser.parse(line: calls).count, 3)
+        XCTAssertEqual(parser.parse(line: calls), [
+            .willWrite("/v/inbox/a.md"), .tool(name: "Write", detail: "/v/inbox/a.md"),
+            .willWrite("/v/CLAUDE.md"), .tool(name: "Edit", detail: "/v/CLAUDE.md"),
+            .tool(name: "Read", detail: "/v/b.md"),
+        ])
         let answers = #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"File created"},{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"denied"},{"type":"tool_result","tool_use_id":"t3","content":"text"}]}}"#
         XCTAssertEqual(parser.parse(line: answers), [.wrote("/v/inbox/a.md")])
         XCTAssertEqual(parser.parse(line: answers), [])
@@ -179,12 +183,12 @@ final class BrainVaultTests: XCTestCase {
     }
 
     func testSearchFindsTheMatchingNoteAndSkipsArchiveAndHiddenFolders() {
-        let results = BrainVault.search(query: "Como está a candidatura à Acme?", vaultPath: vault.path, folders: [])
+        let results = BrainVault.candidates(query: "Como está a candidatura à Acme?", vaultPath: vault.path, folders: [], limit: 5).map(\.excerpt)
         XCTAssertEqual(results.map(\.path), ["deals/acme.md"])
     }
 
     func testSearchRespectsFocusFolders() {
-        XCTAssertTrue(BrainVault.search(query: "candidatura Acme", vaultPath: vault.path, folders: ["diario"]).isEmpty)
+        XCTAssertTrue(BrainVault.candidates(query: "candidatura Acme", vaultPath: vault.path, folders: ["diario"], limit: 5).isEmpty)
     }
 
     func testKeywordsIgnoreAccentsAndFillerWords() {
@@ -260,6 +264,90 @@ final class MarkdownTests: XCTestCase {
 
     func testUnfinishedCodeBlockStillShowsWhileStreaming() {
         XCTAssertEqual(MarkdownBlock.parse("```\nhalf"), [.code("half")])
+    }
+
+    func testTables() {
+        let blocks = MarkdownBlock.parse("Before\n| Company | Stage |\n|---|:--:|\n| Acme | Interview |\n| Globex |\nAfter")
+        XCTAssertEqual(blocks, [
+            .paragraph("Before"),
+            .table(header: ["Company", "Stage"], rows: [["Acme", "Interview"], ["Globex", ""]]),
+            .paragraph("After"),
+        ])
+    }
+
+    func testALineWithBarsIsNotATableWithoutItsRule() {
+        XCTAssertEqual(MarkdownBlock.parse("| just | text |"), [.paragraph("| just | text |")])
+    }
+}
+
+final class BackupTests: XCTestCase {
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-backup-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("vault/diario"), withIntermediateDirectories: true)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    func testANoteIsCopiedOnceAsItWasBeforeTheChange() throws {
+        let vault = root.appendingPathComponent("vault")
+        let note = vault.appendingPathComponent("diario/today.md")
+        try "before".write(to: note, atomically: true, encoding: .utf8)
+        let run = BrainBackup.newRunFolder(in: root.appendingPathComponent("backups"))
+
+        let kept = try XCTUnwrap(BrainBackup.keep(note.path, vaultPath: vault.path, in: run))
+        XCTAssertEqual(kept.path, "diario/today.md")
+        try "after".write(to: note, atomically: true, encoding: .utf8)
+        // A second change in the same reply does not replace the first copy.
+        XCTAssertNil(BrainBackup.keep(note.path, vaultPath: vault.path, in: run))
+        XCTAssertEqual(try String(contentsOfFile: kept.copy, encoding: .utf8), "before")
+    }
+
+    func testNewNotesAndFilesOutsideTheVaultAreNotCopied() throws {
+        let vault = root.appendingPathComponent("vault")
+        let run = BrainBackup.newRunFolder(in: root.appendingPathComponent("backups"))
+        XCTAssertNil(BrainBackup.keep(vault.appendingPathComponent("diario/new.md").path, vaultPath: vault.path, in: run))
+        let outside = root.appendingPathComponent("outside.md")
+        try "x".write(to: outside, atomically: true, encoding: .utf8)
+        XCTAssertNil(BrainBackup.keep(outside.path, vaultPath: vault.path, in: run))
+        XCTAssertNil(BrainBackup.keep(outside.path, vaultPath: nil, in: run))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: run.path))
+    }
+
+    func testOnlyOldCopiesAreCleared() throws {
+        let backups = root.appendingPathComponent("backups")
+        let run = BrainBackup.newRunFolder(in: backups)
+        try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
+        BrainBackup.prune(in: backups)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: run.path))
+        BrainBackup.prune(in: backups, now: Date().addingTimeInterval(Double(BrainBackup.daysKept + 1) * 86_400))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: run.path))
+    }
+
+    func testTheFileIsKnownWhileItsContentIsStillArriving() {
+        XCTAssertNil(ClaudeStreamParser.filePath(inPartial: "{\"file_pa"))
+        XCTAssertNil(ClaudeStreamParser.filePath(inPartial: "{\"file_path\": \"/vault/di"))
+        XCTAssertEqual(ClaudeStreamParser.filePath(inPartial: "{\"file_path\": \"/vault/a \\\"b\\\".md\", \"content\": \"# Ti"), "/vault/a \"b\".md")
+
+        var parser = ClaudeStreamParser()
+        let start = #"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"Write","input":{}}}}"#
+        XCTAssertEqual(parser.parse(line: start), [])
+        let first = #"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\": \"/vault/in"}}}"#
+        XCTAssertEqual(parser.parse(line: first), [])
+        let second = #"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"box/a.md\", \"content\": \"x"}}}"#
+        XCTAssertEqual(parser.parse(line: second), [.willWrite("/vault/inbox/a.md")])
+        // The finished call does not announce the same file again.
+        let whole = #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"/vault/inbox/a.md","content":"x"}}]}}"#
+        XCTAssertEqual(parser.parse(line: whole), [.tool(name: "Write", detail: "/vault/inbox/a.md")])
+    }
+
+    func testWithoutPiecesTheFinishedCallStillAnnouncesTheFile() {
+        var parser = ClaudeStreamParser()
+        let whole = #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t9","name":"Edit","input":{"file_path":"/vault/a.md"}}]}}"#
+        XCTAssertEqual(parser.parse(line: whole), [.willWrite("/vault/a.md"), .tool(name: "Edit", detail: "/vault/a.md")])
     }
 }
 
@@ -589,5 +677,38 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(reopened.agents.map(\.name), ["Scout"])
         reopened.delete(agent)
         XCTAssertTrue(AgentStore(folder: folder).agents.isEmpty)
+    }
+
+    func testAnUnreadableSquadFileIsSetAsideNotWiped() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-store-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "not a squad".write(to: folder.appendingPathComponent("agents.json"), atomically: true, encoding: .utf8)
+
+        let store = AgentStore(folder: folder)
+        XCTAssertTrue(store.agents.isEmpty)
+        var agent = Agent.blank()
+        agent.name = "Scout"
+        store.save(agent)
+
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        let aside = try XCTUnwrap(names.first { $0.hasPrefix("agents-unreadable-") })
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent(aside), encoding: .utf8), "not a squad")
+    }
+
+    func testTheQuestionIsSavedBeforeTheReplyArrives() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-store-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AgentStore(folder: folder)
+        var agent = Agent.blank()
+        agent.name = "Scout"
+        store.save(agent)
+        let config = EngineConfig(vaultPath: nil, claudePath: nil, ollamaURL: "", language: .en)
+        store.send("Still there?", to: agent.id, config: config)
+
+        // As if the app had closed right now: the question is there, the empty reply is not.
+        let reopened = AgentStore(folder: folder)
+        XCTAssertEqual(reopened.messages(for: agent.id).map(\.text), ["Still there?"])
+        store.stopAll()
     }
 }

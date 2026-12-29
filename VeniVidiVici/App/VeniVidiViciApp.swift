@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 @main
@@ -19,6 +20,16 @@ struct VeniVidiViciApp: App {
                 .environmentObject(navigation)
                 .environment(\.locale, settings.language.locale)
                 .frame(minWidth: 980, minHeight: 640)
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    // The folder may have been moved or plugged in while the app was in the background.
+                    settings.refreshVault()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    store.stopAll()
+                }
+                .onChange(of: store.unread.count, initial: true) {
+                    NSApp.dockTile.badgeLabel = store.unread.isEmpty ? nil : "\(store.unread.count)"
+                }
                 .onAppear {
                     settings.applyAppearance()
                     #if DEBUG

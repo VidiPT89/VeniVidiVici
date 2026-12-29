@@ -7,6 +7,7 @@ enum MarkdownBlock: Equatable {
     case item(marker: String, indent: Int, text: String)
     case code(String)
     case quote(String)
+    case table(header: [String], rows: [[String]])
     case divider
 
     /// Splits Markdown into blocks. Inline styling is left to `AttributedString`.
@@ -22,7 +23,13 @@ enum MarkdownBlock: Equatable {
             }
         }
 
-        for rawLine in markdown.components(separatedBy: "\n") {
+        let lines = markdown.components(separatedBy: "\n")
+        var skipped = 0
+        for (number, rawLine) in lines.enumerated() {
+            if skipped > 0 {
+                skipped -= 1
+                continue
+            }
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
 
             if trimmed.hasPrefix("```") {
@@ -41,6 +48,22 @@ enum MarkdownBlock: Equatable {
             }
             if trimmed.isEmpty {
                 flushParagraph()
+                continue
+            }
+            // A table: a row of cells, a row of dashes, then the rows.
+            if trimmed.hasPrefix("|"), number + 1 < lines.count, isTableRule(lines[number + 1]) {
+                let header = cells(trimmed)
+                var rows: [[String]] = []
+                var next = number + 2
+                while next < lines.count, lines[next].trimmingCharacters(in: .whitespaces).hasPrefix("|") {
+                    let row = cells(lines[next])
+                    // Every row gets as many cells as the header.
+                    rows.append((0..<header.count).map { $0 < row.count ? row[$0] : "" })
+                    next += 1
+                }
+                flushParagraph()
+                blocks.append(.table(header: header, rows: rows))
+                skipped = next - number - 1
                 continue
             }
             if trimmed.count >= 3, Set(trimmed).isSubset(of: ["-", "*", "_"]), Set(trimmed).count == 1 {
@@ -84,6 +107,20 @@ enum MarkdownBlock: Equatable {
         }
         flushParagraph()
         return blocks
+    }
+
+    private static func cells(_ line: String) -> [String] {
+        var trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("|") { trimmed.removeFirst() }
+        if trimmed.hasSuffix("|") { trimmed.removeLast() }
+        return trimmed.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private static func isTableRule(_ line: String) -> Bool {
+        let parts = cells(line)
+        return line.contains("-") && !parts.isEmpty && parts.allSatisfy { part in
+            !part.isEmpty && part.allSatisfy { $0 == "-" || $0 == ":" }
+        }
     }
 }
 
@@ -138,6 +175,28 @@ struct MarkdownView: View {
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        case .table(let header, let rows):
+            Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 8) {
+                GridRow {
+                    ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
+                        Text(inline(cell))
+                            .font(Theme.body(13, weight: .bold))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Rectangle().fill(Theme.border).frame(height: 1)
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                            Text(inline(cell))
+                                .font(Theme.body(13))
+                                .lineSpacing(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 2)
         case .divider:
             Rectangle().fill(Theme.border).frame(height: 1).padding(.vertical, 2)
         }

@@ -10,6 +10,11 @@ enum BrainLink {
         return components.url
     }
 
+    /// Shows in the Finder the copy of a note as it was before an agent changed it.
+    static func reveal(copy path: String) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+
     /// Opens a note in Obsidian when it is installed, and shows it in the Finder otherwise.
     static func open(_ relativePath: String, vaultPath: String) {
         let file = URL(fileURLWithPath: vaultPath).appendingPathComponent(relativePath)

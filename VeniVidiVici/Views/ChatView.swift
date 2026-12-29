@@ -387,6 +387,28 @@ private struct NoteChip: View {
     }
 }
 
+/// Shows the copy kept of a note as it was before the agent changed it.
+private struct PreviousVersionChip: View {
+    let copy: String
+    @EnvironmentObject private var settings: AppSettings
+
+    var body: some View {
+        // Copies are cleared after a month.
+        if FileManager.default.fileExists(atPath: copy) {
+            Button {
+                BrainLink.reveal(copy: copy)
+            } label: {
+                Chip(text: settings.t("earlier version", "versão anterior"), symbol: "clock.arrow.circlepath", tint: Theme.gold)
+            }
+            .buttonStyle(.plain)
+            .help(settings.t(
+                "This note already existed. Show the copy kept from before the change.",
+                "Esta nota já existia. Mostrar a cópia guardada de antes da alteração."
+            ))
+        }
+    }
+}
+
 /// Past conversations with one agent.
 private struct HistoryList: View {
     let agent: Agent
@@ -514,34 +536,43 @@ private struct WritesList: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(writes) { write in
-                        Button {
-                            BrainLink.open(write.path, vaultPath: settings.vaultPath)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(write.path)
-                                    .font(Theme.label(11))
-                                    .foregroundStyle(Theme.text)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Text(write.date.formatted(
-                                    Date.FormatStyle(date: .abbreviated, time: .shortened, locale: settings.language.locale)
-                                ))
-                                .font(Theme.body(11))
-                                .foregroundStyle(Theme.muted)
+                        HStack(spacing: 6) {
+                            Button {
+                                BrainLink.open(write.path, vaultPath: settings.vaultPath)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(write.path)
+                                        .font(Theme.label(11))
+                                        .foregroundStyle(Theme.text)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Text(write.date.formatted(
+                                        Date.FormatStyle(date: .abbreviated, time: .shortened, locale: settings.language.locale)
+                                    ))
+                                    .font(Theme.body(11))
+                                    .foregroundStyle(Theme.muted)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 7)
+                                .contentShape(Rectangle())
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 7)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            if let copy = write.previous {
+                                PreviousVersionChip(copy: copy)
+                            }
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
             .frame(maxHeight: 330)
-            Text(settings.t("Click a note to open it.", "Clica numa nota para a abrir."))
-                .font(Theme.body(11))
-                .foregroundStyle(Theme.muted)
+            Text(settings.t(
+                "Click a note to open it. When a note already existed, a copy from before the change is kept for 30 days.",
+                "Clica numa nota para a abrir. Quando a nota já existia, fica guardada durante 30 dias uma cópia de antes da alteração."
+            ))
+            .font(Theme.body(11))
+            .foregroundStyle(Theme.muted)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
         .frame(width: 380)
@@ -633,6 +664,9 @@ private struct MessageRow: View {
             FlowLayout(spacing: 5) {
                 ForEach(written, id: \.self) { path in
                     NoteChip(path: path, symbol: "square.and.pencil", tint: Theme.pink)
+                    if let copy = message.previous?[path] {
+                        PreviousVersionChip(copy: copy)
+                    }
                 }
                 ForEach(sources.prefix(6), id: \.self) { path in
                     NoteChip(path: path, symbol: "doc.text.fill", tint: Theme.mint)

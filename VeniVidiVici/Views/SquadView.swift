@@ -43,7 +43,7 @@ struct SquadView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SectionLabel(text: settings.t("Veni, vidi, vici", "Veni, vidi, vici"))
+            SectionLabel(text: "Veni, vidi, vici")
             Text(settings.t("Your squad", "O teu esquadrão"))
                 .font(Theme.title(34))
                 .foregroundStyle(Theme.text)

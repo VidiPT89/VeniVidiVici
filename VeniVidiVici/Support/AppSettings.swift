@@ -40,8 +40,15 @@ final class AppSettings: ObservableObject {
 
     /// Folder of the Second Brain (an Obsidian-style vault of Markdown notes).
     @Published var vaultPath: String {
-        didSet { defaults.set(vaultPath, forKey: Keys.vaultPath) }
+        didSet {
+            defaults.set(vaultPath, forKey: Keys.vaultPath)
+            refreshVault()
+        }
     }
+
+    /// Whether the Second Brain folder is there. Looked up away from the main thread,
+    /// because a protected folder can make the answer wait on a macOS privacy prompt.
+    @Published private(set) var vaultExists = false
 
     /// Optional override for the Claude Code executable. Empty means "find it".
     @Published var claudePath: String {
@@ -56,9 +63,10 @@ final class AppSettings: ObservableObject {
         self.defaults = defaults
         language = AppLanguage(rawValue: defaults.string(forKey: Keys.language) ?? "") ?? .en
         appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
-        vaultPath = defaults.string(forKey: Keys.vaultPath) ?? AppSettings.guessVaultPath()
+        vaultPath = defaults.string(forKey: Keys.vaultPath) ?? ""
         claudePath = defaults.string(forKey: Keys.claudePath) ?? ""
         ollamaURL = defaults.string(forKey: Keys.ollamaURL) ?? "http://localhost:11434"
+        refreshVault(guessing: defaults.string(forKey: Keys.vaultPath) == nil)
     }
 
     /// Picks the text for the current language.
@@ -75,10 +83,24 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    var vaultExists: Bool {
+    /// Looks again for the Second Brain folder. `guessing` tries the usual places when none was chosen yet.
+    func refreshVault(guessing: Bool = false) {
+        let path = vaultPath
+        Task {
+            if guessing, path.isEmpty {
+                let guess = await Task.detached { AppSettings.guessVaultPath() }.value
+                if vaultPath.isEmpty, !guess.isEmpty { vaultPath = guess }
+                return
+            }
+            let found = await Task.detached { AppSettings.isFolder(path) }.value
+            if path == vaultPath, found != vaultExists { vaultExists = found }
+        }
+    }
+
+    nonisolated static func isFolder(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false
-        return !vaultPath.isEmpty
-            && FileManager.default.fileExists(atPath: vaultPath, isDirectory: &isDirectory)
+        return !path.isEmpty
+            && FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
             && isDirectory.boolValue
     }
 
@@ -91,17 +113,11 @@ final class AppSettings: ObservableObject {
         )
     }
 
-    private static func guessVaultPath() -> String {
+    private nonisolated static func guessVaultPath() -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let candidates = ["Desktop/SecondBrain", "Documents/SecondBrain", "SecondBrain"]
-        for candidate in candidates {
-            let url = home.appendingPathComponent(candidate)
-            var isDirectory: ObjCBool = false
-            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
-                return url.path
-            }
-        }
-        return ""
+        return ["Desktop/SecondBrain", "Documents/SecondBrain", "SecondBrain"]
+            .map { home.appendingPathComponent($0).path }
+            .first(where: isFolder) ?? ""
     }
 
     private enum Keys {

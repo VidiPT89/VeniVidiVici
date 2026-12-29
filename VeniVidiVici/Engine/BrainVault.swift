@@ -43,11 +43,6 @@ enum BrainVault {
         return words.filter { $0.count >= 4 && !stopWords.contains($0) && seen.insert($0).inserted }
     }
 
-    /// Finds the notes that best match the question and returns a passage from each.
-    static func search(query: String, vaultPath: String, folders: [String], limit: Int = 5) -> [Excerpt] {
-        Array(candidates(query: query, vaultPath: vaultPath, folders: folders, limit: limit).map(\.excerpt))
-    }
-
     struct Candidate: Equatable {
         let excerpt: Excerpt
         /// How often the question's words appear in the note and its name.

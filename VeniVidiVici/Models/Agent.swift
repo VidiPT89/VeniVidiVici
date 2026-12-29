@@ -102,6 +102,8 @@ struct ChatMessage: Identifiable, Codable, Equatable {
     var sources: [String]?
     /// Notes the agent created or changed in this reply, vault-relative.
     var written: [String]?
+    /// Where the earlier version of each changed note was kept: vault-relative path to the copy.
+    var previous: [String: String]?
     /// Names of the files the user attached to this message.
     var attachments: [String]?
     /// The content of those files, as it was handed to the engine.
@@ -150,4 +152,6 @@ struct BrainWrite: Identifiable, Equatable {
     var id: String { path + date.description }
     let path: String
     let date: Date
+    /// The copy of the note as it was before, when it already existed.
+    var previous: String?
 }

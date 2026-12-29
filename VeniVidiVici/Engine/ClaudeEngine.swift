@@ -136,6 +136,8 @@ enum ClaudeEngine {
                     process.standardError = errors
                     try Task.checkCancellation()
                     try process.run()
+                    running.add(process)
+                    defer { running.remove(process) }
                     // Read as it comes, so a talkative failure cannot fill the pipe and stall the process.
                     let complaints = Task.detached { errors.fileHandleForReading.readDataToEndOfFile() }
                     if let data = prompt(for: request).data(using: .utf8) {
@@ -144,9 +146,17 @@ enum ClaudeEngine {
                     try? input.fileHandleForWriting.close()
 
                     var parser = ClaudeStreamParser()
+                    let backups = BrainBackup.newRunFolder()
                     for try await line in output.fileHandleForReading.bytes.lines {
                         for event in parser.parse(line: line) {
-                            continuation.yield(event)
+                            guard case .willWrite(let path) = event else {
+                                continuation.yield(event)
+                                continue
+                            }
+                            // Copied right here, before the engine gets to change the note.
+                            if let kept = BrainBackup.keep(path, vaultPath: request.config.vaultPath, in: backups) {
+                                continuation.yield(.kept(path: kept.path, copy: kept.copy))
+                            }
                         }
                     }
                     process.waitUntilExit()
@@ -169,6 +179,31 @@ enum ClaudeEngine {
                 task.cancel()
                 if process.isRunning { process.terminate() }
             }
+        }
+    }
+
+    /// Stops every engine still working, so none is left behind when the app quits.
+    static func terminateAll() {
+        running.terminateAll()
+    }
+
+    private static let running = RunningProcesses()
+
+    private final class RunningProcesses: @unchecked Sendable {
+        private let lock = NSLock()
+        private var processes: [Process] = []
+
+        func add(_ process: Process) {
+            lock.withLock { processes.append(process) }
+        }
+
+        func remove(_ process: Process) {
+            lock.withLock { processes.removeAll { $0 === process } }
+        }
+
+        func terminateAll() {
+            let all = lock.withLock { processes }
+            for process in all where process.isRunning { process.terminate() }
         }
     }
 
@@ -203,6 +238,10 @@ struct ClaudeStreamParser {
     private var partialsSeen = false
     /// Notes the agent asked to write, by tool call, until the vault answers.
     private var pendingWrites: [String: String] = [:]
+    /// Write calls still arriving piece by piece: position in the reply, call and what came so far.
+    private var arrivingWrites: [Int: (id: String, input: String)] = [:]
+    /// Write calls whose file was already announced.
+    private var announced: Set<String> = []
 
     mutating func parse(line: String) -> [EngineEvent] {
         guard let data = line.data(using: .utf8),
@@ -226,6 +265,30 @@ struct ClaudeStreamParser {
                 // A new paragraph after the agent paused to use a tool.
                 return receivedText ? [.text("\n\n")] : []
             }
+            if eventType == "content_block_start",
+               let index = event["index"] as? Int,
+               let block = event["content_block"] as? [String: Any],
+               block["type"] as? String == "tool_use",
+               let name = block["name"] as? String, name == "Write" || name == "Edit",
+               let id = block["id"] as? String {
+                arrivingWrites[index] = (id, "")
+                return []
+            }
+            if eventType == "content_block_delta",
+               let index = event["index"] as? Int,
+               var arriving = arrivingWrites[index],
+               let delta = event["delta"] as? [String: Any],
+               delta["type"] as? String == "input_json_delta",
+               let piece = delta["partial_json"] as? String {
+                arriving.input += piece
+                // The file is named before its new content, so it is known while the content is still arriving.
+                if let path = Self.filePath(inPartial: arriving.input) {
+                    arrivingWrites[index] = nil
+                    return announced.insert(arriving.id).inserted ? [.willWrite(path)] : []
+                }
+                arrivingWrites[index] = arriving
+                return []
+            }
             if eventType == "content_block_delta",
                let delta = event["delta"] as? [String: Any],
                delta["type"] as? String == "text_delta",
@@ -248,10 +311,11 @@ struct ClaudeStreamParser {
                         ?? (input["pattern"] as? String)
                         ?? (input["path"] as? String)
                         ?? ""
-                    events.append(.tool(name: name, detail: detail))
                     if name == "Write" || name == "Edit", let id = block["id"] as? String, !detail.isEmpty {
                         pendingWrites[id] = detail
+                        if announced.insert(id).inserted { events.append(.willWrite(detail)) }
                     }
+                    events.append(.tool(name: name, detail: detail))
                 case "text":
                     // Only used when partial messages did not arrive.
                     if !partialsSeen, let text = block["text"] as? String, !text.isEmpty {
@@ -294,5 +358,28 @@ struct ClaudeStreamParser {
         default:
             return []
         }
+    }
+
+    /// The `file_path` of a tool call whose JSON input has not fully arrived yet.
+    static func filePath(inPartial input: String) -> String? {
+        guard let key = input.range(of: "\"file_path\""),
+              let colon = input[key.upperBound...].firstIndex(of: ":"),
+              let open = input[input.index(after: colon)...].firstIndex(of: "\"") else { return nil }
+        var index = input.index(after: open)
+        var escaped = false
+        while index < input.endIndex {
+            let character = input[index]
+            if escaped {
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+            } else if character == "\"" {
+                // Read as JSON, so escaped characters come out right.
+                let literal = String(input[open...index])
+                return (try? JSONSerialization.jsonObject(with: Data(literal.utf8), options: .fragmentsAllowed)) as? String
+            }
+            index = input.index(after: index)
+        }
+        return nil
     }
 }

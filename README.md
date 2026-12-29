@@ -22,10 +22,12 @@
 - ✅ Connected to your Second Brain (a folder of Markdown notes, such as an Obsidian vault), with access chosen per agent: none, read only, or read and write
 - ✅ Focus folders keep an agent inside the part of the vault that matters for its job
 - ✅ Two engines per agent: Claude Code (uses the subscription you already have) or a local model through Ollama (free and offline)
-- ✅ Live answers with Markdown, and a status line that shows the note the agent is reading or writing
+- ✅ Live answers with Markdown, tables included, and a status line that shows the note the agent is reading or writing
 - ✅ Several conversations per agent, with a searchable history
 - ✅ Every answer lists the notes it read and the notes it wrote; one click opens them in Obsidian
 - ✅ A per-agent record of everything it wrote in the vault
+- ✅ When an agent changes a note that already existed, a copy of the earlier version is kept for 30 days
+- ✅ A badge on the Dock icon counts the agents with an answer you have not read yet
 - ✅ Attach notes, text files and PDFs by dropping them on the conversation
 - ✅ Daily routines: an agent can do one thing by itself every day at a set time, while the app is open
 - ✅ Ollama agents find notes by meaning when an embedding model such as `nomic-embed-text` is installed
@@ -102,12 +104,14 @@ When the vault has a `CLAUDE.md` or `AGENTS.md` at its root, agents with access 
 - Reading and writing are confined to the vault folder.
 - Hidden folders (such as `.obsidian` and `.git`), scripts, configuration files and the vault's root rules are protected from changes.
 - Agents are told never to delete, move or rename notes, and they have no tool to do so.
+- Before an agent changes an existing note, the app copies it to its own folder. **Earlier version**, next to the note in the answer, shows that copy in the Finder.
+- Quitting the app stops any agent that is still working.
 - Deleting an agent removes it and its conversations from the app. Notes stay untouched.
 - Attached files are read by the app and handed over as text. The agent gets no access to the place they came from.
 
 ### Where data is kept
 
-Agents and conversations are stored in `~/Library/Application Support/VeniVidiVici/`.
+Agents and conversations are stored in `~/Library/Application Support/VeniVidiVici/`. Copies of changed notes are in its `backups` folder and are cleared after 30 days.
 
 ## 🧪 Testing
 
@@ -116,7 +120,7 @@ xcodegen generate
 xcodebuild -project VeniVidiVici.xcodeproj -scheme VeniVidiVici test
 ```
 
-The tests cover the pixel characters, the agent briefing, the limits given to each access level, the answer stream parsers, the vault search and its ordering by meaning, attachments, conversations and their history, daily routines, export and import, files saved by earlier versions, and the rule that saving never replaces a note.
+The tests cover the pixel characters, the agent briefing, the limits given to each access level, the answer stream parsers, the vault search and its ordering by meaning, attachments, conversations and their history, daily routines, export and import, files saved by earlier versions, the copies kept before a note is changed, Markdown tables, and the rule that saving never replaces a note.
 
 ## 📄 License
 

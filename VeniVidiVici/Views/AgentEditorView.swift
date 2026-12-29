@@ -287,7 +287,7 @@ struct AgentEditorView: View {
         case .ollama:
             if !ollamaReachable {
                 Label(
-                    settings.t("Ollama is not running. Start it and reopen this window.", "O Ollama não está a correr. Inicia-o e volta a abrir esta janela."),
+                    settings.t("Ollama is not running. Start it and choose Ollama again.", "O Ollama não está a correr. Inicia-o e volta a escolher Ollama."),
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .font(Theme.body(12))
@@ -398,6 +398,8 @@ struct AgentEditorView: View {
         guard engine != agent.engine else { return }
         agent.engine = engine
         agent.model = engine == .ollama ? (ollamaModels.first ?? "") : ""
+        // Ollama may have been started since this window opened.
+        if engine == .ollama, ollamaModels.isEmpty { Task { await loadModels() } }
     }
 
     private func loadOptions() async {
@@ -405,6 +407,10 @@ struct AgentEditorView: View {
             let path = settings.vaultPath
             vaultFolders = await Task.detached { BrainVault.topLevelFolders(vaultPath: path) }.value
         }
+        await loadModels()
+    }
+
+    private func loadModels() async {
         do {
             ollamaModels = try await OllamaEngine.installedModels(at: settings.ollamaURL)
             ollamaReachable = true

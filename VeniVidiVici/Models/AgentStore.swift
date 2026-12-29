@@ -57,6 +57,8 @@ final class AgentStore: ObservableObject {
     init(folder: URL = AgentStore.supportFolder) {
         self.folder = folder
         load()
+        let backups = folder.appendingPathComponent("backups", isDirectory: true)
+        Task.detached(priority: .utility) { BrainBackup.prune(in: backups) }
     }
 
     // MARK: Agents
@@ -162,7 +164,7 @@ final class AgentStore: ObservableObject {
         for conversation in threads[agentID] ?? [] {
             for message in conversation.messages {
                 for path in message.written ?? [] {
-                    found.append(BrainWrite(path: path, date: message.date))
+                    found.append(BrainWrite(path: path, date: message.date, previous: message.previous?[path]))
                 }
                 if let path = message.savedPath {
                     found.append(BrainWrite(path: path, date: message.date))
@@ -243,14 +245,11 @@ final class AgentStore: ObservableObject {
         guard !trimmed.isEmpty, runs[agentID] == nil, let agent = agent(agentID) else { return }
 
         var conversation: Conversation
-        if newConversationTitle != nil, visibleAgentID == agentID, !self.conversation(for: agentID).messages.isEmpty {
-            // The owner is looking at another conversation with this agent: leave it where it is.
+        if newConversationTitle != nil, !self.conversation(for: agentID).messages.isEmpty {
             conversation = Conversation()
             threads[agentID, default: []].append(conversation)
-        } else if newConversationTitle != nil, !self.conversation(for: agentID).messages.isEmpty {
-            conversation = Conversation()
-            threads[agentID, default: []].append(conversation)
-            current[agentID] = conversation.id
+            // When the owner is looking at another conversation with this agent, it stays where it is.
+            if visibleAgentID != agentID { current[agentID] = conversation.id }
         } else if let id = current[agentID], let open = self.conversation(id, agentID: agentID) {
             conversation = open
         } else {
@@ -273,6 +272,7 @@ final class AgentStore: ObservableObject {
         conversation.messages.append(reply)
         conversation.updatedAt = Date()
         replace(conversation, agentID: agentID)
+        persistThreads(agentID)
         start(agent: agent, text: message.fullText, question: message.text, history: history, conversationID: conversation.id, replyID: reply.id, config: config)
     }
 
@@ -288,6 +288,7 @@ final class AgentStore: ObservableObject {
         conversation.messages.append(reply)
         conversation.updatedAt = Date()
         replace(conversation, agentID: agentID)
+        persistThreads(agentID)
         start(agent: agent, text: question.fullText, question: question.text, history: history, conversationID: conversation.id, replyID: reply.id, config: config)
     }
 
@@ -299,6 +300,12 @@ final class AgentStore: ObservableObject {
             dropEmptyReply(agentID, conversationID: run.conversationID)
             persistThreads(agentID)
         }
+    }
+
+    /// Stops every agent at once, when the app is about to quit.
+    func stopAll() {
+        for id in Array(runs.keys) { stop(id) }
+        ClaudeEngine.terminateAll()
     }
 
     // MARK: Routines
@@ -333,6 +340,7 @@ final class AgentStore: ObservableObject {
         var received = false
         var read: [String] = []
         var written: [String] = []
+        var kept: [String: String] = [:]
 
         do {
             for try await event in AgentRunner.run(request) {
@@ -355,6 +363,11 @@ final class AgentStore: ObservableObject {
                        !read.contains(path) {
                         read.append(path)
                     }
+                case .willWrite:
+                    break
+                case .kept(let path, let copy):
+                    // The first copy is the note as it was before this reply.
+                    if kept[path] == nil { kept[path] = copy }
                 case .wrote(let detail):
                     if let path = BrainVault.relativePath(detail, vaultPath: config.vaultPath), !written.contains(path) {
                         written.append(path)
@@ -398,6 +411,8 @@ final class AgentStore: ObservableObject {
             if let index = conversation.messages.lastIndex(where: { $0.id == replyID }) {
                 if !sources.isEmpty { conversation.messages[index].sources = sources }
                 if !written.isEmpty { conversation.messages[index].written = written }
+                let previous = kept.filter { written.contains($0.key) }
+                if !previous.isEmpty { conversation.messages[index].previous = previous }
             }
             conversation.updatedAt = Date()
         }
@@ -474,14 +489,24 @@ final class AgentStore: ObservableObject {
     private func load() {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        if let data = try? Data(contentsOf: agentsURL),
-           let saved = try? decoder.decode([Agent].self, from: data) {
-            agents = saved
+        if let data = try? Data(contentsOf: agentsURL) {
+            if let saved = try? decoder.decode([Agent].self, from: data) {
+                agents = saved
+            } else {
+                // A squad file that cannot be read is set aside, so the next save does not wipe it.
+                let aside = folder.appendingPathComponent("agents-unreadable-\(Int(Date().timeIntervalSince1970)).json")
+                try? FileManager.default.moveItem(at: agentsURL, to: aside)
+            }
         }
         for agent in agents {
             if let data = try? Data(contentsOf: threadsURL(agent.id)),
                let saved = try? decoder.decode(ThreadFile.self, from: data) {
-                threads[agent.id] = saved.conversations
+                // A reply that was still empty when the app closed is not a reply.
+                threads[agent.id] = saved.conversations.map { conversation in
+                    var conversation = conversation
+                    conversation.messages.removeAll { $0.role == .agent && $0.text.isEmpty }
+                    return conversation
+                }
                 current[agent.id] = saved.current
             } else if let data = try? Data(contentsOf: legacyConversationURL(agent.id)),
                       let saved = try? decoder.decode(Conversation.self, from: data),
