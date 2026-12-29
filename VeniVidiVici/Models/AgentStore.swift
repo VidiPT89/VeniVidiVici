@@ -50,7 +50,15 @@ final class AgentStore: ObservableObject {
     }
 
     /// Conversations shown side by side at the round table, whose replies are read as they arrive.
-    var watched: Set<UUID> = []
+    private(set) var watched: Set<UUID> = []
+
+    /// Says which conversations the round table is showing. Their replies stop counting as unread.
+    func watch(_ conversations: Set<UUID>) {
+        watched = conversations
+        for (agentID, conversationID) in unreadConversation where conversations.contains(conversationID) {
+            markRead(agentID)
+        }
+    }
 
     /// The conversation holding the reply each unread mark is about.
     private var unreadConversation: [UUID: UUID] = [:]
@@ -351,9 +359,11 @@ final class AgentStore: ObservableObject {
     // MARK: Routines
 
     /// Starts the daily routine of every agent whose time has come.
-    func runDueRoutines(now: Date = Date(), config: EngineConfig, title: (Date) -> String) {
+    /// `waitingForVault` holds back the agents that use the notes while the folder is not there.
+    func runDueRoutines(now: Date = Date(), config: EngineConfig, waitingForVault: Bool = false, title: (Date) -> String) {
         for agent in agents {
             guard let routine = agent.routine, routine.isDue(now: now), runs[agent.id] == nil else { continue }
+            if waitingForVault, agent.brainAccess != .none { continue }
             if let index = agents.firstIndex(where: { $0.id == agent.id }) {
                 agents[index].routine?.lastRun = now
             }

@@ -359,6 +359,40 @@ final class BackupTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: kept.copy, encoding: .utf8), "linked")
     }
 
+    func testACopyOnlyGoesBackToTheVaultItCameFrom() throws {
+        let vault = root.appendingPathComponent("vault")
+        let note = vault.appendingPathComponent("diario/today.md")
+        try "before".write(to: note, atomically: true, encoding: .utf8)
+        let backups = root.appendingPathComponent("backups")
+        let kept = try XCTUnwrap(BrainBackup.keep(note.path, vaultPath: vault.path, in: BrainBackup.newRunFolder(in: backups)))
+        let other = root.appendingPathComponent("other-vault")
+        try FileManager.default.createDirectory(at: other.appendingPathComponent("diario"), withIntermediateDirectories: true)
+        try "another note".write(to: other.appendingPathComponent("diario/today.md"), atomically: true, encoding: .utf8)
+
+        XCTAssertThrowsError(try BrainBackup.restore(copy: kept.copy, to: kept.path, vaultPath: other.path, in: BrainBackup.newRunFolder(in: backups)))
+        XCTAssertEqual(try String(contentsOf: other.appendingPathComponent("diario/today.md"), encoding: .utf8), "another note")
+    }
+
+    func testLinksLeadingOutOfTheVaultAreLeftAlone() throws {
+        let vault = root.appendingPathComponent("vault")
+        let outside = root.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: vault.appendingPathComponent("diario"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try "private".write(to: outside.appendingPathComponent("x.md"), atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: vault.appendingPathComponent("link"), withDestinationURL: outside)
+        let backups = root.appendingPathComponent("backups")
+
+        XCTAssertNil(BrainBackup.keep(vault.appendingPathComponent("link/x.md").path, vaultPath: vault.path, in: BrainBackup.newRunFolder(in: backups)))
+
+        let note = vault.appendingPathComponent("diario/today.md")
+        try "before".write(to: note, atomically: true, encoding: .utf8)
+        let kept = try XCTUnwrap(BrainBackup.keep(note.path, vaultPath: vault.path, in: BrainBackup.newRunFolder(in: backups)))
+        XCTAssertThrowsError(try BrainBackup.restore(copy: kept.copy, to: "link/x.md", vaultPath: vault.path, in: BrainBackup.newRunFolder(in: backups)))
+        XCTAssertThrowsError(try BrainBackup.restore(copy: kept.copy, to: "link/new.md", vaultPath: vault.path, in: BrainBackup.newRunFolder(in: backups)))
+        XCTAssertEqual(try String(contentsOf: outside.appendingPathComponent("x.md"), encoding: .utf8), "private")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: outside.appendingPathComponent("new.md").path))
+    }
+
     func testRestoringNeedsTheVaultToBeThere() throws {
         let vault = root.appendingPathComponent("vault")
         let note = vault.appendingPathComponent("diario/today.md")
@@ -579,7 +613,7 @@ final class ConversationTests: XCTestCase {
         XCTAssertNotEqual(seats[0], earlier)
         // A busy agent is not asked again.
         XCTAssertNil(store.send("Again", to: first.id, config: config, newConversationTitle: "Round table"))
-        store.watched = Set(seats)
+        store.watch(Set(seats))
         try await waitUntilIdle(store, first.id)
         try await waitUntilIdle(store, other.id)
 
@@ -704,6 +738,30 @@ final class ConversationTests: XCTestCase {
         agent.folders = ["deals", "../..", ".brain", "a/b", ""]
         let data = try XCTUnwrap(store.exportData(for: agent))
         XCTAssertEqual(store.importAgent(from: data)?.folders, ["deals"])
+    }
+
+    func testARoutineThatUsesTheNotesWaitsForTheVault() async throws {
+        let store = AgentStore(folder: folder)
+        var agent = hired(store, routine: Routine(enabled: true, hour: 0, minute: 0, prompt: "Close the day"))
+        agent.brainAccess = .read
+        store.save(agent)
+        store.runDueRoutines(config: config, waitingForVault: true) { _ in "Routine" }
+        XCTAssertFalse(store.isRunning(agent.id))
+        XCTAssertNil(store.agents.first?.routine?.lastRun)
+        // Once the folder is back, the routine still runs that day.
+        store.runDueRoutines(config: config) { _ in "Routine" }
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.history(for: agent.id).map(\.title), ["Routine"])
+    }
+
+    func testAnswersBackOnScreenAtTheTableStopBeingUnread() async throws {
+        let store = AgentStore(folder: folder)
+        let agent = hired(store)
+        let seat = try XCTUnwrap(store.send("Question", to: agent.id, config: config, newConversationTitle: "Round table"))
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertTrue(store.unread.contains(agent.id))
+        store.watch([seat])
+        XCTAssertTrue(store.unread.isEmpty)
     }
 
     func testSavingFromTheEditorDoesNotMakeARoutineRunTwice() async throws {

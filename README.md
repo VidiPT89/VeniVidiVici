@@ -85,7 +85,7 @@ For development, run `xcodegen generate` and open `VeniVidiVici.xcodeproj`.
 4. Click an agent to talk to it. `Return` sends the message and **Stop** interrupts an answer.
 5. **New conversation** (`⇧⌘N`) starts over with the same agent and keeps the earlier ones in **History**. Right-click an agent to edit, duplicate, export, move up or down, or delete it.
 6. Drop notes, text files or PDFs on a conversation, or use the paperclip, to hand them to the agent with your next message. Up to five files, each cut at 40,000 characters.
-7. In the agent editor, turn on **Daily routine** to have the agent run one instruction by itself once a day. It runs in a conversation of its own, at that time or as soon as the app is opened afterwards. Closing the window does not stop routines; quitting the app does. The menu bar icon can be turned off in Settings.
+7. In the agent editor, turn on **Daily routine** to have the agent run one instruction by itself once a day. It runs in a conversation of its own, at that time or as soon as the app is opened afterwards. Closing the window does not stop routines; quitting the app does. If the Second Brain folder is not there, as with an unplugged disk, routines that use the notes wait for it. The menu bar icon can be turned off in Settings.
 8. **Round table** (`⇧⌘R`) asks the agents you choose the same question. Each one answers in a conversation of its own, which **Open** continues. Busy agents sit that question out.
 9. `⌘1` to `⌘9` jump to an agent and `⌘0` returns to the squad. Right-click a conversation in **History** to copy it as Markdown.
 

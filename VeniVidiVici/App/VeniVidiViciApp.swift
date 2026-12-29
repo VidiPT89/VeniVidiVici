@@ -17,6 +17,16 @@ final class AppModel {
             // The folder may have been moved or plugged in while the app was in the background.
             MainActor.assumeIsolated { self?.settings.refreshVault() }
         })
+        observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
+            let closed = (note.object as? NSWindow).map(ObjectIdentifier.init)
+            MainActor.assumeIsolated {
+                // With the last window closed nothing is on screen: replies count as unread.
+                guard let closing = NSApp.windows.first(where: { ObjectIdentifier($0) == closed }), AppModel.isMain(closing),
+                      !NSApp.windows.contains(where: { $0 !== closing && $0.isVisible && AppModel.isMain($0) }) else { return }
+                self?.store.visibleAgentID = nil
+                self?.store.watch([])
+            }
+        })
         observers.append(center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.store.stopAll() }
         })
@@ -32,14 +42,22 @@ final class AppModel {
         }
     }
 
+    private static func isMain(_ window: NSWindow) -> Bool {
+        window.identifier?.rawValue.hasPrefix(MenuBarSquad.windowID) == true
+    }
+
     /// Starts the daily routines whose time has come.
     func runRoutines() {
         // Not before the Second Brain folder was looked for: a routine without its notes would still count as done.
         guard settings.vaultChecked else { return }
-        let prefix = settings.t("Routine", "Rotina")
-        let locale = settings.language.locale
-        store.runDueRoutines(config: settings.engineConfig) { date in
-            prefix + " · " + date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale))
+        Task {
+            // With the window closed nothing else looks: the folder may have come or gone since.
+            await settings.checkVault()
+            let prefix = settings.t("Routine", "Rotina")
+            let locale = settings.language.locale
+            store.runDueRoutines(config: settings.engineConfig, waitingForVault: settings.vaultMissing) { date in
+                prefix + " · " + date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale))
+            }
         }
     }
 }

@@ -104,12 +104,21 @@ final class AppSettings: ObservableObject {
                 }
                 return
             }
-            let found = await Task.detached { AppSettings.isFolder(path) }.value
-            guard path == vaultPath else { return }
-            if found != vaultExists { vaultExists = found }
-            vaultChecked = true
+            await checkVault()
         }
     }
+
+    /// Looks for the chosen folder now, off the main thread.
+    func checkVault() async {
+        let path = vaultPath
+        let found = await Task.detached { AppSettings.isFolder(path) }.value
+        guard path == vaultPath else { return }
+        if found != vaultExists { vaultExists = found }
+        vaultChecked = true
+    }
+
+    /// True when a folder was chosen but is not there, as with a disk that is not plugged in yet.
+    var vaultMissing: Bool { !vaultPath.isEmpty && !vaultExists }
 
     nonisolated static func isFolder(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false

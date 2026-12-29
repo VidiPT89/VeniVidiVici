@@ -57,7 +57,7 @@ struct RoundTableView: View {
             watch()
         }
         .onChange(of: navigation.round) { watch() }
-        .onDisappear { store.watched = [] }
+        .onDisappear { store.watch([]) }
         #if DEBUG
         .task {
             // Asks straight away, for checking the interface while developing: `-previewSeats 0,2 -previewMessage "..."`.
@@ -75,7 +75,7 @@ struct RoundTableView: View {
 
     /// Answers shown here are read as they arrive.
     private func watch() {
-        store.watched = Set(navigation.round?.seats.map(\.conversationID) ?? [])
+        store.watch(Set(navigation.round?.seats.map(\.conversationID) ?? []))
     }
 
     private var invitations: some View {
@@ -195,12 +195,14 @@ private struct SeatCard: View {
     @EnvironmentObject private var store: AgentStore
     @EnvironmentObject private var navigation: Navigation
 
-    private var running: Bool { store.runs[agent.id]?.conversationID == conversationID }
-    private var messages: [ChatMessage] { store.conversation(conversationID, agentID: agent.id)?.messages ?? [] }
-
     var body: some View {
-        let reply = messages.last { $0.role == .agent && !$0.text.isEmpty }
-        let failure = messages.last?.role == .error ? messages.last : nil
+        let conversation = store.conversation(conversationID, agentID: agent.id)
+        // Only what answers the table's question: the conversation may have gone on since.
+        let answer = Array((conversation?.messages ?? []).dropFirst().prefix { $0.role != .user })
+        let wentOn = (conversation?.messages.filter { $0.role == .user }.count ?? 0) > 1
+        let running = store.runs[agent.id]?.conversationID == conversationID && !wentOn
+        let reply = answer.last { $0.role == .agent && !$0.text.isEmpty }
+        let failure = answer.last?.role == .error ? answer.last : nil
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
                 PixelAvatar(agent: agent, mood: running ? store.mood(for: agent.id) : .idle, size: 34, animated: running, showsShadow: false)
@@ -220,7 +222,7 @@ private struct SeatCard: View {
                 if running {
                     Button(settings.t("Stop", "Parar")) { store.stop(agent.id) }
                         .buttonStyle(SoftButtonStyle(tint: Theme.danger))
-                } else {
+                } else if conversation != nil {
                     Button {
                         store.selectConversation(conversationID, agentID: agent.id)
                         navigation.selectedAgentID = agent.id
@@ -248,7 +250,9 @@ private struct SeatCard: View {
                     .textSelection(.enabled)
             }
             if !running, reply == nil, failure == nil {
-                Text(settings.t("No answer.", "Sem resposta."))
+                Text(conversation == nil
+                    ? settings.t("This conversation was deleted.", "Esta conversa foi apagada.")
+                    : settings.t("No answer.", "Sem resposta."))
                     .font(Theme.body(12.5))
                     .foregroundStyle(Theme.muted)
             }
