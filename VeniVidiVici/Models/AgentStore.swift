@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -5,6 +6,11 @@ import SwiftUI
 struct RunState: Equatable {
     /// The conversation the reply is being written into.
     var conversationID: UUID
+    /// The reply being written.
+    var replyID: UUID
+    /// Notes changed so far, and where the earlier version of each one was kept.
+    var written: [String] = []
+    var kept: [String: String] = [:]
     var activity: Activity?
     var sources: [String] = []
     var hasText = false
@@ -27,7 +33,12 @@ final class AgentStore: ObservableObject {
     /// Agents that have just finished a reply and are celebrating.
     @Published private(set) var celebrating: Set<UUID> = []
     /// Agents with a finished reply the user has not looked at yet.
-    @Published private(set) var unread: Set<UUID> = []
+    @Published private(set) var unread: Set<UUID> = [] {
+        didSet {
+            guard unread.count != oldValue.count else { return }
+            NSApp?.dockTile.badgeLabel = unread.isEmpty ? nil : "\(unread.count)"
+        }
+    }
 
     /// The agent whose conversation is on screen, so its replies do not count as unread.
     var visibleAgentID: UUID? {
@@ -100,6 +111,19 @@ final class AgentStore: ObservableObject {
         copy.routine?.lastRun = nil
         save(copy)
         return copy
+    }
+
+    /// Moves an agent one place up (-1) or down (+1) in the squad.
+    func move(_ agentID: UUID, by offset: Int) {
+        guard let index = agents.firstIndex(where: { $0.id == agentID }),
+              agents.indices.contains(index + offset) else { return }
+        agents.swapAt(index, index + offset)
+        persistAgents()
+    }
+
+    func canMove(_ agentID: UUID, by offset: Int) -> Bool {
+        guard let index = agents.firstIndex(where: { $0.id == agentID }) else { return false }
+        return agents.indices.contains(index + offset)
     }
 
     func delete(_ agent: Agent) {
@@ -297,6 +321,16 @@ final class AgentStore: ObservableObject {
         tasks[agentID] = nil
         if let run = runs[agentID] {
             runs[agentID] = nil
+            // A note that was being changed may or may not have been: its earlier version stays within reach.
+            let touched = run.written + run.kept.keys.filter { !run.written.contains($0) }.sorted()
+            if !touched.isEmpty {
+                update(run.conversationID, agentID: agentID) { conversation in
+                    guard let index = conversation.messages.lastIndex(where: { $0.id == run.replyID }) else { return }
+                    conversation.messages[index].written = touched
+                    if !run.kept.isEmpty { conversation.messages[index].previous = run.kept }
+                    if conversation.messages[index].text.isEmpty { conversation.messages[index].text = "…" }
+                }
+            }
             dropEmptyReply(agentID, conversationID: run.conversationID)
             persistThreads(agentID)
         }
@@ -327,7 +361,7 @@ final class AgentStore: ObservableObject {
     private func start(agent: Agent, text: String, question: String, history: [ChatMessage], conversationID: UUID, replyID: UUID, config: EngineConfig) {
         let id = agent.id
         celebrating.remove(id)
-        runs[id] = RunState(conversationID: conversationID)
+        runs[id] = RunState(conversationID: conversationID, replyID: replyID)
         tasks[id] = Task { [weak self] in
             await self?.perform(agent: agent, text: text, question: question, history: history, conversationID: conversationID, replyID: replyID, config: config, mayRetry: true)
         }
@@ -368,9 +402,11 @@ final class AgentStore: ObservableObject {
                 case .kept(let path, let copy):
                     // The first copy is the note as it was before this reply.
                     if kept[path] == nil { kept[path] = copy }
+                    runs[id]?.kept = kept
                 case .wrote(let detail):
                     if let path = BrainVault.relativePath(detail, vaultPath: config.vaultPath), !written.contains(path) {
                         written.append(path)
+                        runs[id]?.written = written
                     }
                 case .sources(let paths):
                     runs[id]?.sources = paths
@@ -499,6 +535,12 @@ final class AgentStore: ObservableObject {
             }
         }
         for agent in agents {
+            let url = threadsURL(agent.id)
+            if let data = try? Data(contentsOf: url), (try? decoder.decode(ThreadFile.self, from: data)) == nil {
+                // Conversations that cannot be read are set aside too, not written over.
+                let aside = url.deletingPathExtension().appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970)).json")
+                try? FileManager.default.moveItem(at: url, to: aside)
+            }
             if let data = try? Data(contentsOf: threadsURL(agent.id)),
                let saved = try? decoder.decode(ThreadFile.self, from: data) {
                 // A reply that was still empty when the app closed is not a reply.

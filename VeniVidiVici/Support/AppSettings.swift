@@ -49,6 +49,8 @@ final class AppSettings: ObservableObject {
     /// Whether the Second Brain folder is there. Looked up away from the main thread,
     /// because a protected folder can make the answer wait on a macOS privacy prompt.
     @Published private(set) var vaultExists = false
+    /// False until the first look at the folder has an answer.
+    private(set) var vaultChecked = false
 
     /// Optional override for the Claude Code executable. Empty means "find it".
     @Published var claudePath: String {
@@ -59,6 +61,11 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(ollamaURL, forKey: Keys.ollamaURL) }
     }
 
+    /// Shows the squad in the menu bar, so it stays at hand with the window closed.
+    @Published var menuBarIcon: Bool {
+        didSet { defaults.set(menuBarIcon, forKey: Keys.menuBarIcon) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         language = AppLanguage(rawValue: defaults.string(forKey: Keys.language) ?? "") ?? .en
@@ -66,6 +73,7 @@ final class AppSettings: ObservableObject {
         vaultPath = defaults.string(forKey: Keys.vaultPath) ?? ""
         claudePath = defaults.string(forKey: Keys.claudePath) ?? ""
         ollamaURL = defaults.string(forKey: Keys.ollamaURL) ?? "http://localhost:11434"
+        menuBarIcon = defaults.object(forKey: Keys.menuBarIcon) as? Bool ?? true
         refreshVault(guessing: defaults.string(forKey: Keys.vaultPath) == nil)
     }
 
@@ -89,11 +97,17 @@ final class AppSettings: ObservableObject {
         Task {
             if guessing, path.isEmpty {
                 let guess = await Task.detached { AppSettings.guessVaultPath() }.value
-                if vaultPath.isEmpty, !guess.isEmpty { vaultPath = guess }
+                if vaultPath.isEmpty, !guess.isEmpty {
+                    vaultPath = guess
+                } else {
+                    vaultChecked = true
+                }
                 return
             }
             let found = await Task.detached { AppSettings.isFolder(path) }.value
-            if path == vaultPath, found != vaultExists { vaultExists = found }
+            guard path == vaultPath else { return }
+            if found != vaultExists { vaultExists = found }
+            vaultChecked = true
         }
     }
 
@@ -126,6 +140,7 @@ final class AppSettings: ObservableObject {
         static let vaultPath = "vaultPath"
         static let claudePath = "claudePath"
         static let ollamaURL = "ollamaURL"
+        static let menuBarIcon = "menuBarIcon"
     }
 }
 

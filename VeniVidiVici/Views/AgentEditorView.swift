@@ -254,8 +254,8 @@ struct AgentEditorView: View {
                     .card(cornerRadius: 10)
                     .accessibilityLabel(settings.t("What to do every day", "O que fazer todos os dias"))
                 Text(settings.t(
-                    "Write what it should do every day. It runs in a conversation of its own, at that time or as soon as you open the app afterwards. The app has to be open.",
-                    "Escreve o que deve fazer todos os dias. Corre numa conversa própria, a essa hora ou logo que abras a app depois dela. A app tem de estar aberta."
+                    "Write what it should do every day. It runs in a conversation of its own, at that time or as soon as you open the app afterwards. The app has to be running; the window can be closed.",
+                    "Escreve o que deve fazer todos os dias. Corre numa conversa própria, a essa hora ou logo que abras a app depois dela. A app tem de estar a correr; a janela pode estar fechada."
                 ))
                 .font(Theme.body(12))
                 .foregroundStyle(Theme.muted)

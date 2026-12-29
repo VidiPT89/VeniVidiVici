@@ -219,9 +219,9 @@ enum BrainVault {
     /// A path inside the vault as the vault sees it. Nil when it points somewhere else.
     static func relativePath(_ path: String, vaultPath: String?) -> String? {
         guard let vaultPath, !path.isEmpty else { return nil }
-        guard path.hasPrefix("/") else {
-            return path.hasPrefix("..") ? nil : path
-        }
+        // A path that climbs with ".." could end anywhere, whatever it starts with.
+        guard !path.split(separator: "/").contains("..") else { return nil }
+        guard path.hasPrefix("/") else { return path }
         let roots = [vaultPath, URL(fileURLWithPath: vaultPath).resolvingSymlinksInPath().path]
         for root in roots where path.hasPrefix(root + "/") {
             return String(path.dropFirst(root.count + 1))

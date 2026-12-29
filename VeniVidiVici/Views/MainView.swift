@@ -31,13 +31,8 @@ struct MainView: View {
         .animation(.spring(response: 0.42, dampingFraction: 0.86), value: navigation.selectedAgentID)
         .onAppear { store.visibleAgentID = navigation.selectedAgentID }
         .onChange(of: navigation.selectedAgentID) { store.visibleAgentID = navigation.selectedAgentID }
-        .task {
-            // Looks every half minute for daily routines whose time has come.
-            while !Task.isCancelled {
-                runRoutines()
-                try? await Task.sleep(for: .seconds(30))
-            }
-        }
+        // With the window closed, nothing is on screen: replies count as unread.
+        .onDisappear { store.visibleAgentID = nil }
         .sheet(item: $navigation.editing) { agent in
             AgentEditorView(agent: agent, isNew: store.agent(agent.id) == nil)
         }
@@ -59,17 +54,6 @@ struct MainView: View {
                 "The agent and its conversations are removed from this app. Notes in your Second Brain stay untouched.",
                 "O agent e as conversas são removidos desta app. As notas do teu Segundo Cérebro ficam intactas."
             ))
-        }
-    }
-}
-
-extension MainView {
-    /// Starts the daily routines whose time has come.
-    func runRoutines() {
-        let prefix = settings.t("Routine", "Rotina")
-        let locale = settings.language.locale
-        store.runDueRoutines(config: settings.engineConfig) { date in
-            prefix + " · " + date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale))
         }
     }
 }

@@ -26,10 +26,11 @@
 - ✅ Several conversations per agent, with a searchable history
 - ✅ Every answer lists the notes it read and the notes it wrote; one click opens them in Obsidian
 - ✅ A per-agent record of everything it wrote in the vault
-- ✅ When an agent changes a note that already existed, a copy of the earlier version is kept for 30 days
+- ✅ When an agent changes a note that already existed, a copy of the earlier version is kept for 30 days and can be restored with one click
 - ✅ A badge on the Dock icon counts the agents with an answer you have not read yet
 - ✅ Attach notes, text files and PDFs by dropping them on the conversation
-- ✅ Daily routines: an agent can do one thing by itself every day at a set time, while the app is open
+- ✅ Daily routines: an agent can do one thing by itself every day at a set time, while the app is running, even with the window closed
+- ✅ The squad in the menu bar: who is working, who has an answer waiting, and one click to open any agent
 - ✅ Ollama agents find notes by meaning when an embedding model such as `nomic-embed-text` is installed
 - ✅ Duplicate, export and import agents as files
 - ✅ **Save to brain** files any answer in the vault's `inbox/`, never replacing an existing note
@@ -81,9 +82,9 @@ For development, run `xcodegen generate` and open `VeniVidiVici.xcodeproj`.
 2. Open **Settings** (`⌘,`) to choose the language, the appearance and the folder of your Second Brain. A folder named `SecondBrain` on the Desktop, in Documents or in your home folder is found automatically.
 3. Press **New agent** (`⌘N`), or pick one of the specialists, then choose the character, the speciality, the engine and what the agent may do in your notes.
 4. Click an agent to talk to it. `Return` sends the message and **Stop** interrupts an answer.
-5. **New conversation** (`⇧⌘N`) starts over with the same agent and keeps the earlier ones in **History**. Right-click an agent to edit, duplicate, export or delete it.
+5. **New conversation** (`⇧⌘N`) starts over with the same agent and keeps the earlier ones in **History**. Right-click an agent to edit, duplicate, export, move up or down, or delete it.
 6. Drop notes, text files or PDFs on a conversation, or use the paperclip, to hand them to the agent with your next message. Up to five files, each cut at 40,000 characters.
-7. In the agent editor, turn on **Daily routine** to have the agent run one instruction by itself once a day. It runs in a conversation of its own, at that time or as soon as the app is opened afterwards.
+7. In the agent editor, turn on **Daily routine** to have the agent run one instruction by itself once a day. It runs in a conversation of its own, at that time or as soon as the app is opened afterwards. Closing the window does not stop routines; quitting the app does. The menu bar icon can be turned off in Settings.
 8. `⌘1` to `⌘9` jump to an agent and `⌘0` returns to the squad.
 
 The first time an agent reads a vault that lives on the Desktop or in Documents, macOS asks whether VeniVidiVici may access that folder.
@@ -104,7 +105,7 @@ When the vault has a `CLAUDE.md` or `AGENTS.md` at its root, agents with access 
 - Reading and writing are confined to the vault folder.
 - Hidden folders (such as `.obsidian` and `.git`), scripts, configuration files and the vault's root rules are protected from changes.
 - Agents are told never to delete, move or rename notes, and they have no tool to do so.
-- Before an agent changes an existing note, the app copies it to its own folder. **Earlier version**, next to the note in the answer, shows that copy in the Finder.
+- Before an agent changes an existing note, the app copies it to its own folder. **Earlier version**, next to the note in the answer, shows that copy in the Finder or puts it back after you confirm; the version it replaces is kept as a copy too.
 - Quitting the app stops any agent that is still working.
 - Deleting an agent removes it and its conversations from the app. Notes stay untouched.
 - Attached files are read by the app and handed over as text. The agent gets no access to the place they came from.

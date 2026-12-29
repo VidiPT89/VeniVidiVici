@@ -50,6 +50,11 @@ struct AgentMenu: View {
             AgentFiles.export(agent, store: store, settings: settings)
         }
         Divider()
+        Button(settings.t("Move up", "Mover para cima")) { store.move(agent.id, by: -1) }
+            .disabled(!store.canMove(agent.id, by: -1))
+        Button(settings.t("Move down", "Mover para baixo")) { store.move(agent.id, by: 1) }
+            .disabled(!store.canMove(agent.id, by: 1))
+        Divider()
         Button(settings.t("Delete", "Apagar"), role: .destructive) { navigation.deleting = agent }
     }
 }

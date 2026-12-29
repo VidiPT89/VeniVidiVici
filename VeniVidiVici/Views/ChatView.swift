@@ -387,24 +387,59 @@ private struct NoteChip: View {
     }
 }
 
-/// Shows the copy kept of a note as it was before the agent changed it.
+/// The copy kept of a note as it was before the agent changed it: show it, or put it back.
 private struct PreviousVersionChip: View {
+    let path: String
     let copy: String
     @EnvironmentObject private var settings: AppSettings
+    @State private var confirming = false
+    @State private var outcome: Bool?
 
     var body: some View {
         // Copies are cleared after a month.
         if FileManager.default.fileExists(atPath: copy) {
-            Button {
-                BrainLink.reveal(copy: copy)
+            Menu {
+                Button(settings.t("Show in Finder", "Mostrar no Finder")) { BrainLink.reveal(copy: copy) }
+                Button(settings.t("Restore this version…", "Repor esta versão…")) { confirming = true }
             } label: {
-                Chip(text: settings.t("earlier version", "versão anterior"), symbol: "clock.arrow.circlepath", tint: Theme.gold)
+                Chip(
+                    text: outcome == true ? settings.t("restored", "reposta")
+                        : outcome == false ? settings.t("could not restore", "não foi possível repor")
+                        : settings.t("earlier version", "versão anterior"),
+                    symbol: outcome == true ? "checkmark" : "clock.arrow.circlepath",
+                    tint: outcome == false ? Theme.danger : Theme.gold
+                )
             }
-            .buttonStyle(.plain)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
             .help(settings.t(
-                "This note already existed. Show the copy kept from before the change.",
-                "Esta nota já existia. Mostrar a cópia guardada de antes da alteração."
+                "This note already existed. A copy from before the change was kept.",
+                "Esta nota já existia. Ficou guardada uma cópia de antes da alteração."
             ))
+            .confirmationDialog(
+                settings.t("Restore the earlier version of \(path)?", "Repor a versão anterior de \(path)?"),
+                isPresented: $confirming
+            ) {
+                Button(settings.t("Restore", "Repor")) { restore() }
+                Button(settings.t("Cancel", "Cancelar"), role: .cancel) {}
+            } message: {
+                Text(settings.t(
+                    "The note goes back to how it was before the agent changed it. The current version is kept as a copy too.",
+                    "A nota volta a ficar como estava antes de o agent a alterar. A versão atual também fica guardada numa cópia."
+                ))
+            }
+        }
+    }
+
+    private func restore() {
+        let vault = settings.vaultPath
+        let copy = copy
+        let path = path
+        Task {
+            outcome = await Task.detached {
+                (try? BrainBackup.restore(copy: copy, to: path, vaultPath: vault)) != nil
+            }.value
         }
     }
 }
@@ -559,7 +594,7 @@ private struct WritesList: View {
                             }
                             .buttonStyle(.plain)
                             if let copy = write.previous {
-                                PreviousVersionChip(copy: copy)
+                                PreviousVersionChip(path: write.path, copy: copy)
                             }
                         }
                     }
@@ -665,7 +700,7 @@ private struct MessageRow: View {
                 ForEach(written, id: \.self) { path in
                     NoteChip(path: path, symbol: "square.and.pencil", tint: Theme.pink)
                     if let copy = message.previous?[path] {
-                        PreviousVersionChip(copy: copy)
+                        PreviousVersionChip(path: path, copy: copy)
                     }
                 }
                 ForEach(sources.prefix(6), id: \.self) { path in

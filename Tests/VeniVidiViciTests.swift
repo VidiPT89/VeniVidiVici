@@ -317,6 +317,59 @@ final class BackupTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: run.path))
     }
 
+    func testRestoringPutsTheEarlierVersionBackAndKeepsTheNewerOne() throws {
+        let vault = root.appendingPathComponent("vault")
+        let backups = root.appendingPathComponent("backups")
+        let note = vault.appendingPathComponent("diario/today.md")
+        try "before".write(to: note, atomically: true, encoding: .utf8)
+        let kept = try XCTUnwrap(BrainBackup.keep(note.path, vaultPath: vault.path, in: BrainBackup.newRunFolder(in: backups)))
+        try "after".write(to: note, atomically: true, encoding: .utf8)
+
+        let undo = BrainBackup.newRunFolder(in: backups)
+        try BrainBackup.restore(copy: kept.copy, to: kept.path, vaultPath: vault.path, in: undo)
+        XCTAssertEqual(try String(contentsOf: note, encoding: .utf8), "before")
+        XCTAssertEqual(try String(contentsOf: undo.appendingPathComponent("diario/today.md"), encoding: .utf8), "after")
+        // The copy itself stays where it was.
+        XCTAssertEqual(try String(contentsOfFile: kept.copy, encoding: .utf8), "before")
+    }
+
+    func testPathsThatClimbOutNeverCountAsInsideTheVault() throws {
+        let vault = root.appendingPathComponent("vault")
+        let outside = root.appendingPathComponent("secret.txt")
+        try "secret".write(to: outside, atomically: true, encoding: .utf8)
+        XCTAssertNil(BrainVault.relativePath(vault.path + "/../secret.txt", vaultPath: vault.path))
+        XCTAssertNil(BrainVault.relativePath("diario/../../secret.txt", vaultPath: vault.path))
+        let run = BrainBackup.newRunFolder(in: root.appendingPathComponent("backups"))
+        XCTAssertNil(BrainBackup.keep(vault.path + "/../secret.txt", vaultPath: vault.path, in: run))
+        XCTAssertNil(BrainBackup.keep(vault.path + "/diario/../../secret.txt", vaultPath: vault.path, in: run))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("backups").path))
+    }
+
+    func testHiddenFilesAreNotCopiedAndLinkedNotesAre() throws {
+        let vault = root.appendingPathComponent("vault")
+        try "KEY=1".write(to: vault.appendingPathComponent(".env"), atomically: true, encoding: .utf8)
+        let run = BrainBackup.newRunFolder(in: root.appendingPathComponent("backups"))
+        XCTAssertNil(BrainBackup.keep(vault.appendingPathComponent(".env").path, vaultPath: vault.path, in: run))
+
+        let real = vault.appendingPathComponent("diario/real.md")
+        try "linked".write(to: real, atomically: true, encoding: .utf8)
+        let link = vault.appendingPathComponent("diario/link.md")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let kept = try XCTUnwrap(BrainBackup.keep(link.path, vaultPath: vault.path, in: run))
+        XCTAssertEqual(try String(contentsOfFile: kept.copy, encoding: .utf8), "linked")
+    }
+
+    func testRestoringNeedsTheVaultToBeThere() throws {
+        let vault = root.appendingPathComponent("vault")
+        let note = vault.appendingPathComponent("diario/today.md")
+        try "before".write(to: note, atomically: true, encoding: .utf8)
+        let backups = root.appendingPathComponent("backups")
+        let kept = try XCTUnwrap(BrainBackup.keep(note.path, vaultPath: vault.path, in: BrainBackup.newRunFolder(in: backups)))
+        let gone = root.appendingPathComponent("moved-away").path
+        XCTAssertThrowsError(try BrainBackup.restore(copy: kept.copy, to: kept.path, vaultPath: gone, in: BrainBackup.newRunFolder(in: backups)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: gone))
+    }
+
     func testOnlyOldCopiesAreCleared() throws {
         let backups = root.appendingPathComponent("backups")
         let run = BrainBackup.newRunFolder(in: backups)
@@ -677,6 +730,23 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(reopened.agents.map(\.name), ["Scout"])
         reopened.delete(agent)
         XCTAssertTrue(AgentStore(folder: folder).agents.isEmpty)
+    }
+
+    func testAgentsCanBeReordered() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-store-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AgentStore(folder: folder)
+        let ids = ["A", "B", "C"].map { name -> UUID in
+            var agent = Agent.blank()
+            agent.name = name
+            store.save(agent)
+            return agent.id
+        }
+        XCTAssertFalse(store.canMove(ids[0], by: -1))
+        store.move(ids[0], by: -1)
+        store.move(ids[2], by: -1)
+        XCTAssertEqual(store.agents.map(\.name), ["A", "C", "B"])
+        XCTAssertEqual(AgentStore(folder: folder).agents.map(\.name), ["A", "C", "B"])
     }
 
     func testAnUnreadableSquadFileIsSetAsideNotWiped() throws {

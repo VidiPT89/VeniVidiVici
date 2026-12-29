@@ -48,6 +48,22 @@ struct SettingsView: View {
                         )
                     }
 
+                    section(settings.t("Menu bar", "Barra de menus"), symbol: "menubar.rectangle") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Toggle(settings.t("Show the squad in the menu bar", "Mostrar o esquadrão na barra de menus"), isOn: $settings.menuBarIcon)
+                                .toggleStyle(.switch)
+                                .font(Theme.body(13, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                            Text(settings.t(
+                                "Daily routines keep running with the window closed, as long as the app has not been quit.",
+                                "As rotinas diárias continuam a correr com a janela fechada, desde que não saias da app."
+                            ))
+                            .font(Theme.body(12))
+                            .foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
                     section(settings.t("Second Brain", "Segundo Cérebro"), symbol: "brain.fill") {
                         VStack(alignment: .leading, spacing: 9) {
                             HStack(spacing: 8) {
@@ -125,7 +141,7 @@ struct SettingsView: View {
                 .padding(24)
             }
         }
-        .frame(width: 560, height: 620)
+        .frame(width: 560, height: 680)
         .background(Theme.background)
         .task { await checkOllama() }
     }

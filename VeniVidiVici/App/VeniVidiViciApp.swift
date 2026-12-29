@@ -1,11 +1,54 @@
 import AppKit
 import SwiftUI
 
+/// What lives for as long as the app runs, with or without a window.
+@MainActor
+final class AppModel {
+    static let shared = AppModel()
+
+    let settings = AppSettings()
+    let store = AgentStore()
+    let navigation = Navigation()
+    private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            // The folder may have been moved or plugged in while the app was in the background.
+            MainActor.assumeIsolated { self?.settings.refreshVault() }
+        })
+        observers.append(center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.store.stopAll() }
+        })
+        // While the tests run inside the app, nobody's real routine should start.
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        Task { [weak self] in
+            // Looks every half minute for daily routines whose time has come, window or no window.
+            try? await Task.sleep(for: .seconds(5))
+            while !Task.isCancelled {
+                self?.runRoutines()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+    }
+
+    /// Starts the daily routines whose time has come.
+    func runRoutines() {
+        // Not before the Second Brain folder was looked for: a routine without its notes would still count as done.
+        guard settings.vaultChecked else { return }
+        let prefix = settings.t("Routine", "Rotina")
+        let locale = settings.language.locale
+        store.runDueRoutines(config: settings.engineConfig) { date in
+            prefix + " · " + date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale))
+        }
+    }
+}
+
 @main
 struct VeniVidiViciApp: App {
-    @StateObject private var settings = AppSettings()
-    @StateObject private var store = AgentStore()
-    @StateObject private var navigation = Navigation()
+    @StateObject private var settings = AppModel.shared.settings
+    @StateObject private var store = AppModel.shared.store
+    @StateObject private var navigation = AppModel.shared.navigation
 
     init() {
         // A closed pipe to an engine must be an error to handle, not a reason to quit.
@@ -13,23 +56,13 @@ struct VeniVidiViciApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: MenuBarSquad.windowID) {
             RootView()
                 .environmentObject(settings)
                 .environmentObject(store)
                 .environmentObject(navigation)
                 .environment(\.locale, settings.language.locale)
                 .frame(minWidth: 980, minHeight: 640)
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    // The folder may have been moved or plugged in while the app was in the background.
-                    settings.refreshVault()
-                }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                    store.stopAll()
-                }
-                .onChange(of: store.unread.count, initial: true) {
-                    NSApp.dockTile.badgeLabel = store.unread.isEmpty ? nil : "\(store.unread.count)"
-                }
                 .onAppear {
                     settings.applyAppearance()
                     #if DEBUG
@@ -68,6 +101,57 @@ struct VeniVidiViciApp: App {
                     .keyboardShortcut(",")
                     .disabled(navigation.showingSplash)
             }
+        }
+
+        // The system writes the same value back; publishing it again would redraw everything without end.
+        MenuBarExtra(isInserted: Binding(
+            get: { settings.menuBarIcon },
+            set: { if $0 != settings.menuBarIcon { settings.menuBarIcon = $0 } }
+        )) {
+            MenuBarSquad()
+                .environmentObject(settings)
+                .environmentObject(store)
+                .environmentObject(navigation)
+        } label: {
+            // The number of agents with an answer waiting sits next to the icon.
+            Image(systemName: "square.grid.2x2.fill")
+            if !store.unread.isEmpty { Text("\(store.unread.count)") }
+        }
+    }
+}
+
+/// The squad in the menu bar: who is working, who has an answer waiting, and a way back to the window.
+struct MenuBarSquad: View {
+    static let windowID = "main"
+
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var store: AgentStore
+    @EnvironmentObject private var navigation: Navigation
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        ForEach(store.agents) { agent in
+            Button(title(for: agent)) { show(agent.id) }
+        }
+        if !store.agents.isEmpty { Divider() }
+        Button(settings.t("Open VeniVidiVici", "Abrir o VeniVidiVici")) { show(navigation.selectedAgentID) }
+        Divider()
+        Button(settings.t("Quit", "Sair")) { NSApp.terminate(nil) }
+    }
+
+    private func title(for agent: Agent) -> String {
+        if store.isRunning(agent.id) { return agent.name + " · " + settings.t("working", "a trabalhar") }
+        if store.unread.contains(agent.id) { return agent.name + " · " + settings.t("new reply", "resposta nova") }
+        return agent.name
+    }
+
+    private func show(_ agentID: UUID?) {
+        navigation.selectedAgentID = agentID
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow(id: Self.windowID)
         }
     }
 }
