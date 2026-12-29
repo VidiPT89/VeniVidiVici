@@ -359,6 +359,39 @@ final class BackupTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: kept.copy, encoding: .utf8), "linked")
     }
 
+    @MainActor
+    func testChoosingAFolderEndsUsingWithoutNotes() {
+        let name = "vvv-tests-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set("", forKey: "vaultPath")
+        let settings = AppSettings(defaults: defaults)
+        settings.withoutNotes = true
+        XCTAssertFalse(settings.asksForBrain)
+        XCTAssertTrue(AppSettings(defaults: defaults).withoutNotes)
+        settings.vaultPath = root.path
+        XCTAssertFalse(settings.withoutNotes)
+    }
+
+    func testAStarterBrainHasItsFoldersAndNotesAndReplacesNothing() throws {
+        let brain = root.appendingPathComponent("NewBrain")
+        try BrainStarter.create(at: brain, portuguese: true)
+        for folder in BrainStarter.folders {
+            XCTAssertTrue(AppSettings.isFolder(brain.appendingPathComponent(folder).path))
+        }
+        XCTAssertTrue(try String(contentsOf: brain.appendingPathComponent("Bem-vindo.md"), encoding: .utf8).hasPrefix("# Bem-vindo"))
+        XCTAssertTrue(try String(contentsOf: brain.appendingPathComponent("AGENTS.md"), encoding: .utf8).contains("inbox/"))
+        XCTAssertEqual(BrainVault.topLevelFolders(vaultPath: brain.path).sorted(), BrainStarter.folders.sorted())
+
+        // Run again over a folder that already has notes: nothing of theirs changes.
+        try "mine".write(to: brain.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
+        try "kept".write(to: brain.appendingPathComponent("inbox/idea.md"), atomically: true, encoding: .utf8)
+        try BrainStarter.create(at: brain, portuguese: false)
+        XCTAssertEqual(try String(contentsOf: brain.appendingPathComponent("AGENTS.md"), encoding: .utf8), "mine")
+        XCTAssertEqual(try String(contentsOf: brain.appendingPathComponent("inbox/idea.md"), encoding: .utf8), "kept")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: brain.appendingPathComponent("Welcome.md").path))
+    }
+
     func testACopyOnlyGoesBackToTheVaultItCameFrom() throws {
         let vault = root.appendingPathComponent("vault")
         let note = vault.appendingPathComponent("diario/today.md")

@@ -7,6 +7,9 @@ struct SquadView: View {
     @EnvironmentObject private var navigation: Navigation
     @State private var appeared = false
     @State private var importNote: String?
+    @State private var createFailed = false
+    /// True when neither Claude Code nor Ollama can answer. Nil until both were looked for.
+    @State private var noEngine: Bool?
 
     private let columns = [GridItem(.adaptive(minimum: 230, maximum: 320), spacing: 18)]
 
@@ -14,6 +17,13 @@ struct SquadView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
                 header
+
+                if settings.asksForBrain {
+                    brainCard
+                }
+                if noEngine == true {
+                    engineCard
+                }
 
                 if store.agents.isEmpty {
                     emptyState
@@ -39,6 +49,112 @@ struct SquadView: View {
         .onAppear {
             withAnimation { appeared = true }
         }
+        .task(id: settings.ollamaURL) { await lookForEngines() }
+        .animation(.easeOut(duration: 0.2), value: settings.asksForBrain)
+        .animation(.easeOut(duration: 0.2), value: noEngine)
+    }
+
+    private func lookForEngines() async {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "previewNoEngines") {
+            noEngine = true
+            return
+        }
+        #endif
+        if settings.engineConfig.claudePath != nil {
+            noEngine = false
+            return
+        }
+        noEngine = (try? await OllamaEngine.installedModels(at: settings.ollamaURL)) == nil
+    }
+
+    /// Shown until there is a Second Brain, or the owner says they want none.
+    private var brainCard: some View {
+        let lost = !settings.vaultPath.isEmpty
+        return VStack(alignment: .leading, spacing: 10) {
+            Label(
+                lost
+                    ? settings.t("Second Brain folder not found", "Pasta do Segundo Cérebro não encontrada")
+                    : settings.t("Do you have a Second Brain?", "Tens um Segundo Cérebro?"),
+                systemImage: lost ? "exclamationmark.triangle.fill" : "brain.fill"
+            )
+            .font(Theme.body(15, weight: .bold))
+            .foregroundStyle(lost ? Theme.gold : Theme.text)
+            Text(lost
+                ? settings.t(
+                    "\(settings.vaultPath) is not there. If it is on a disk that is not plugged in, it will be found when it is back.",
+                    "\(settings.vaultPath) não está lá. Se estiver num disco que não está ligado, é encontrada quando ele voltar."
+                )
+                : settings.t(
+                    "It is just a folder of Markdown notes that your agents can read and, if you let them, write. You can start one now, connect one you already have, or use the agents without notes.",
+                    "É só uma pasta com notas em Markdown que os teus agents podem ler e, se deixares, escrever. Podes começar uma agora, ligar uma que já tenhas, ou usar os agents sem notas."
+                ))
+                .font(Theme.body(13.5))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button {
+                    createFailed = !BrainFolder.create(settings: settings)
+                } label: {
+                    Label(settings.t("Create one for me…", "Criar um por mim…"), systemImage: "sparkles")
+                }
+                .buttonStyle(PixelButtonStyle())
+                Button {
+                    BrainFolder.choose(settings: settings)
+                } label: {
+                    Label(settings.t("I already have one…", "Já tenho um…"), systemImage: "folder")
+                }
+                .buttonStyle(SoftButtonStyle())
+                Button(settings.t("Use without notes", "Usar sem notas")) {
+                    settings.vaultPath = ""
+                    settings.withoutNotes = true
+                }
+                .buttonStyle(SoftButtonStyle())
+            }
+            .padding(.top, 2)
+            if createFailed {
+                Text(settings.t("Could not create the folder there.", "Não foi possível criar a pasta aí."))
+                    .font(Theme.body(12))
+                    .foregroundStyle(Theme.danger)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(cornerRadius: 18)
+    }
+
+    /// Shown when nothing on this Mac can make an agent answer.
+    private var engineCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(settings.t("No engine to make agents answer", "Não há motor para os agents responderem"), systemImage: "exclamationmark.triangle.fill")
+                .font(Theme.body(15, weight: .bold))
+                .foregroundStyle(Theme.gold)
+            Text(settings.t(
+                "Agents answer through Claude Code (installed and signed in from the Terminal) or through Ollama (running, with a model pulled). Neither was found on this Mac.",
+                "Os agents respondem através do Claude Code (instalado e com sessão iniciada no Terminal) ou do Ollama (a correr, com um modelo instalado). Nenhum foi encontrado neste Mac."
+            ))
+            .font(Theme.body(13.5))
+            .foregroundStyle(Theme.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Link(destination: URL(string: "https://claude.com/claude-code")!) {
+                    Label("Claude Code", systemImage: "arrow.up.right")
+                }
+                .buttonStyle(SoftButtonStyle())
+                Link(destination: URL(string: "https://ollama.com")!) {
+                    Label("Ollama", systemImage: "arrow.up.right")
+                }
+                .buttonStyle(SoftButtonStyle())
+                Button(settings.t("Look again", "Procurar de novo")) {
+                    Task { await lookForEngines() }
+                }
+                .buttonStyle(SoftButtonStyle())
+            }
+            .padding(.top, 2)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(cornerRadius: 18)
     }
 
     private var header: some View {
@@ -53,19 +169,6 @@ struct SquadView: View {
             ))
             .font(Theme.body(14.5))
             .foregroundStyle(Theme.muted)
-
-            if !settings.vaultExists {
-                Button {
-                    navigation.showingSettings = true
-                } label: {
-                    Label(
-                        settings.t("Second Brain folder not found. Choose it in Settings.", "Pasta do Segundo Cérebro não encontrada. Escolhe-a nas Definições."),
-                        systemImage: "exclamationmark.triangle.fill"
-                    )
-                }
-                .buttonStyle(SoftButtonStyle(tint: Theme.gold))
-                .padding(.top, 8)
-            }
 
             HStack(spacing: 10) {
                 Button {

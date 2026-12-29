@@ -5,6 +5,7 @@ struct SettingsView: View {
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
     @State private var ollamaStatus: OllamaStatus = .checking
+    @State private var createFailed = false
 
     private enum OllamaStatus: Equatable {
         case checking, offline
@@ -88,14 +89,40 @@ struct SettingsView: View {
                                     .padding(.vertical, 9)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .card(cornerRadius: 9)
-                                Button(settings.t("Choose…", "Escolher…"), action: chooseVault)
+                                Button(settings.t("Choose…", "Escolher…")) { BrainFolder.choose(settings: settings) }
                                     .buttonStyle(SoftButtonStyle())
                             }
-                            status(
-                                ok: settings.vaultExists,
-                                okText: settings.t("Folder found. Agents with access work inside it.", "Pasta encontrada. Os agents com acesso trabalham dentro dela."),
-                                badText: settings.t("Folder not found. Agents work without your notes.", "Pasta não encontrada. Os agents trabalham sem as tuas notas.")
-                            )
+                            if settings.vaultPath.isEmpty {
+                                Text(settings.t(
+                                    "A Second Brain is just a folder of Markdown notes. Without one, agents answer from what they know and from what you attach.",
+                                    "Um Segundo Cérebro é só uma pasta com notas em Markdown. Sem ela, os agents respondem com o que sabem e com o que anexares."
+                                ))
+                                .font(Theme.body(12))
+                                .foregroundStyle(Theme.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                                Button {
+                                    createFailed = !BrainFolder.create(settings: settings)
+                                } label: {
+                                    Label(settings.t("Create one for me…", "Criar um por mim…"), systemImage: "sparkles")
+                                }
+                                .buttonStyle(SoftButtonStyle())
+                                if createFailed {
+                                    status(ok: false, okText: "", badText: settings.t("Could not create the folder there.", "Não foi possível criar a pasta aí."))
+                                }
+                            } else {
+                                status(
+                                    ok: settings.vaultExists,
+                                    okText: settings.t("Folder found. Agents with access work inside it.", "Pasta encontrada. Os agents com acesso trabalham dentro dela."),
+                                    badText: settings.t("Folder not found. Agents work without your notes.", "Pasta não encontrada. Os agents trabalham sem as tuas notas.")
+                                )
+                                Button(settings.t("Use without notes", "Usar sem notas")) {
+                                    settings.vaultPath = ""
+                                    settings.withoutNotes = true
+                                }
+                                .buttonStyle(.plain)
+                                .font(Theme.label(10.5))
+                                .foregroundStyle(Theme.accent)
+                            }
                         }
                     }
 
@@ -183,20 +210,6 @@ struct SettingsView: View {
                 .truncationMode(.middle)
         }
         .font(Theme.body(12))
-    }
-
-    private func chooseVault() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = settings.t("Choose", "Escolher")
-        if !settings.vaultPath.isEmpty {
-            panel.directoryURL = URL(fileURLWithPath: settings.vaultPath)
-        }
-        if panel.runModal() == .OK, let url = panel.url {
-            settings.vaultPath = url.path
-        }
     }
 
     private func checkOllama() async {

@@ -20,6 +20,8 @@
 - ✅ Every agent is an animated pixel character: twelve characters, twelve body colours and twelve detail colours, or let **Surprise me** pick
 - ✅ Characters blink, look around, walk on the spot while they think, talk while they answer and hop when they finish or when you hover
 - ✅ Connected to your Second Brain (a folder of Markdown notes, such as an Obsidian vault), with access chosen per agent: none, read only, or read and write
+- ✅ No Second Brain? The app creates a starter one in one click, or works without notes
+- ✅ Tells you on the first screen when neither Claude Code nor Ollama is available
 - ✅ Focus folders keep an agent inside the part of the vault that matters for its job
 - ✅ Two engines per agent: Claude Code (uses the subscription you already have) or a local model through Ollama (free and offline)
 - ✅ Live answers with Markdown, tables included, and a status line that shows the note the agent is reading or writing
@@ -81,7 +83,7 @@ For development, run `xcodegen generate` and open `VeniVidiVici.xcodeproj`.
 ## 📖 Usage
 
 1. The app opens with a short introduction, then shows **Your squad**. Click anywhere to skip the introduction.
-2. Open **Settings** (`⌘,`) to choose the language, the appearance and the folder of your Second Brain. A folder named `SecondBrain` on the Desktop, in Documents or in your home folder is found automatically.
+2. Open **Settings** (`⌘,`) to choose the language, the appearance and the folder of your Second Brain. A folder named `SecondBrain` on the Desktop, in Documents or in your home folder is found automatically. No Second Brain yet? The first screen offers to create a starter one for you (a few folders, a welcome note and an `AGENTS.md` with simple rules), to connect a folder you already have, or to use the agents without notes.
 3. Press **New agent** (`⌘N`), or pick one of the specialists, then choose the character, the speciality, the engine and what the agent may do in your notes.
 4. Click an agent to talk to it. `Return` sends the message and **Stop** interrupts an answer.
 5. **New conversation** (`⇧⌘N`) starts over with the same agent and keeps the earlier ones in **History**. Right-click an agent to edit, duplicate, export, move up or down, or delete it.

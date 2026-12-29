@@ -43,15 +43,24 @@ final class AppSettings: ObservableObject {
     @Published var vaultPath: String {
         didSet {
             defaults.set(vaultPath, forKey: Keys.vaultPath)
+            if !vaultPath.isEmpty, withoutNotes { withoutNotes = false }
             refreshVault()
         }
     }
+
+    /// The owner chose to use the agents with no Second Brain at all, so nothing keeps asking for one.
+    @Published var withoutNotes: Bool {
+        didSet { defaults.set(withoutNotes, forKey: Keys.withoutNotes) }
+    }
+
+    /// True once the app knows there is no folder to work in and the owner has not said that is fine.
+    var asksForBrain: Bool { vaultChecked && !vaultExists && !withoutNotes }
 
     /// Whether the Second Brain folder is there. Looked up away from the main thread,
     /// because a protected folder can make the answer wait on a macOS privacy prompt.
     @Published private(set) var vaultExists = false
     /// False until the first look at the folder has an answer.
-    private(set) var vaultChecked = false
+    @Published private(set) var vaultChecked = false
 
     /// Optional override for the Claude Code executable. Empty means "find it".
     @Published var claudePath: String {
@@ -92,6 +101,7 @@ final class AppSettings: ObservableObject {
         language = AppLanguage(rawValue: defaults.string(forKey: Keys.language) ?? "") ?? .en
         appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
         vaultPath = defaults.string(forKey: Keys.vaultPath) ?? ""
+        withoutNotes = defaults.bool(forKey: Keys.withoutNotes)
         claudePath = defaults.string(forKey: Keys.claudePath) ?? ""
         ollamaURL = defaults.string(forKey: Keys.ollamaURL) ?? "http://localhost:11434"
         menuBarIcon = defaults.object(forKey: Keys.menuBarIcon) as? Bool ?? true
@@ -120,7 +130,7 @@ final class AppSettings: ObservableObject {
                 let guess = await Task.detached { AppSettings.guessVaultPath() }.value
                 if vaultPath.isEmpty, !guess.isEmpty {
                     vaultPath = guess
-                } else {
+                } else if !vaultChecked {
                     vaultChecked = true
                 }
                 return
@@ -135,7 +145,7 @@ final class AppSettings: ObservableObject {
         let found = await Task.detached { AppSettings.isFolder(path) }.value
         guard path == vaultPath else { return }
         if found != vaultExists { vaultExists = found }
-        vaultChecked = true
+        if !vaultChecked { vaultChecked = true }
     }
 
     /// True when a folder was chosen but is not there, as with a disk that is not plugged in yet.
@@ -171,6 +181,7 @@ final class AppSettings: ObservableObject {
         static let claudePath = "claudePath"
         static let ollamaURL = "ollamaURL"
         static let menuBarIcon = "menuBarIcon"
+        static let withoutNotes = "withoutNotes"
     }
 }
 
