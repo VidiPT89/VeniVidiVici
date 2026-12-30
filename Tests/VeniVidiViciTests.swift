@@ -1356,3 +1356,179 @@ final class AnsweringTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(store.importAgent(from: try encoder.encode(agent))).routine?.weekdays, [2])
     }
 }
+
+final class BrainIndexTests: XCTestCase {
+    private var vault: URL!
+    private var index: URL!
+
+    override func setUpWithError() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-index-" + UUID().uuidString)
+        vault = base.appendingPathComponent("vault")
+        index = base.appendingPathComponent("index")
+        try FileManager.default.createDirectory(at: vault.appendingPathComponent("projetos"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: vault.appendingPathComponent("arquivo"), withIntermediateDirectories: true)
+        try "O gato dorme no sofá.".write(to: vault.appendingPathComponent("gato.md"), atomically: true, encoding: .utf8)
+        try "Orçamento do trimestre.".write(to: vault.appendingPathComponent("projetos/contas.md"), atomically: true, encoding: .utf8)
+        try "Receita de bolo.".write(to: vault.appendingPathComponent("projetos/bolo.md"), atomically: true, encoding: .utf8)
+        try "Velho.".write(to: vault.appendingPathComponent("arquivo/velho.md"), atomically: true, encoding: .utf8)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: vault.deletingLastPathComponent())
+    }
+
+    /// Counts what it is asked, and answers with a direction per subject: animals, money, food.
+    private final class Embedder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var asked: [String] = []
+        var failing = false
+        /// How long each answer takes, in thousandths of a second.
+        var delay = 0
+
+        var texts: [String] { lock.withLock { asked } }
+
+        func embed(_ texts: [String]) async -> [[Double]]? {
+            if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+            lock.withLock { asked += texts }
+            if failing { return nil }
+            return texts.map { text in
+                let lowered = text.lowercased()
+                if lowered.contains("gato") || lowered.contains("felino") { return [1, 0, 0] }
+                if lowered.contains("orçamento") || lowered.contains("dinheiro") { return [0, 1, 0] }
+                return [0, 0, 1]
+            }
+        }
+    }
+
+    private var key: String { vault.path + "\nmodel" }
+
+    private func ask(_ question: String, folders: [String] = [], patience: Duration = .seconds(25), with embedder: Embedder) async -> [String]? {
+        await OllamaEngine.excerptsByMeaning(
+            question: question,
+            vaultPath: vault.path,
+            folders: folders,
+            key: key,
+            indexFolder: index,
+            patience: patience,
+            embed: { await embedder.embed($0) }
+        )?.map(\.path)
+    }
+
+    func testASlowFirstReadingIsNotWaitedForAndGoesOnByItself() async throws {
+        let embedder = Embedder()
+        embedder.delay = 400
+        // Not ready in time: the answer comes from shared words, and the reading goes on.
+        let hurried = await ask("Onde descansa o felino?", patience: .milliseconds(50), with: embedder)
+        XCTAssertNil(hurried)
+        for _ in 0..<300 where await BrainIndex.shared.isReading(key) { try await Task.sleep(for: .milliseconds(10)) }
+        let reading = await BrainIndex.shared.isReading(key)
+        XCTAssertFalse(reading)
+        embedder.delay = 0
+        let before = embedder.texts.count
+        let later = await ask("Onde descansa o felino?", with: embedder)
+        XCTAssertEqual(later?.first, "gato.md")
+        // Only the question was asked of the model: the notes were already known.
+        XCTAssertEqual(embedder.texts.count, before + 1)
+    }
+
+    func testAGreetingAsksNothingOfTheNotes() async {
+        let embedder = Embedder()
+        let found = await ask("Olá!", with: embedder)
+        XCTAssertEqual(found, [])
+        XCTAssertTrue(embedder.texts.isEmpty)
+    }
+
+    func testPropertiesAtTheTopOfANoteAreNotWhatItIsAbout() {
+        XCTAssertEqual(String(BrainIndex.withoutProperties("---\ntags: [x]\ndate: 2026-01-01\n---\n\n# Título\nTexto")), "# Título\nTexto")
+        XCTAssertEqual(String(BrainIndex.withoutProperties("# Sem propriedades\n---\nTexto")), "# Sem propriedades\n---\nTexto")
+        XCTAssertEqual(String(BrainIndex.withoutProperties("---\nnunca fecha")), "---\nnunca fecha")
+    }
+
+    func testANoteIsFoundByMeaningWithoutSharingAWord() async {
+        let embedder = Embedder()
+        // "felino" is in no note: only the meaning leads to the cat.
+        let found = await ask("Onde descansa o felino?", with: embedder)
+        XCTAssertEqual(found?.first, "gato.md")
+        let money = await ask("Quanto dinheiro temos?", with: embedder)
+        XCTAssertEqual(money?.first, "projetos/contas.md")
+    }
+
+    func testNotesAreReadOnceAndAgainOnlyWhenTheyChange() async throws {
+        let embedder = Embedder()
+        _ = await ask("felino", with: embedder)
+        // Three notes and the question: the archive is left out.
+        XCTAssertEqual(embedder.texts.count, 4)
+        XCTAssertFalse(embedder.texts.contains { $0.contains("Velho") })
+
+        _ = await ask("felino", with: embedder)
+        XCTAssertEqual(embedder.texts.count, 5)
+
+        try "O gato dorme agora na cama, bem mais comprida.".write(to: vault.appendingPathComponent("gato.md"), atomically: true, encoding: .utf8)
+        _ = await ask("felino", with: embedder)
+        XCTAssertEqual(embedder.texts.count, 7)
+        XCTAssertTrue(embedder.texts[5].contains("cama"))
+    }
+
+    func testFocusFoldersLimitWhatIsFoundAndDoNotForgetTheRest() async throws {
+        let embedder = Embedder()
+        _ = await ask("felino", with: embedder)
+        let inside = await ask("felino", folders: ["projetos"], with: embedder)
+        XCTAssertEqual(inside?.contains("gato.md"), false)
+        // The cat is still known when the whole vault is asked again.
+        let before = embedder.texts.count
+        let whole = await ask("felino", with: embedder)
+        XCTAssertEqual(whole?.first, "gato.md")
+        XCTAssertEqual(embedder.texts.count, before + 1)
+
+        // A note that is gone is forgotten.
+        try FileManager.default.removeItem(at: vault.appendingPathComponent("gato.md"))
+        let gone = await ask("felino", with: embedder)
+        XCTAssertEqual(gone?.contains("gato.md"), false)
+        let file = index.appendingPathComponent(BrainIndex.name(for: vault.path + "\nmodel") + ".plist")
+        XCTAssertNil(BrainIndex.load(file)["gato.md"])
+        XCTAssertNotNil(BrainIndex.load(file)["projetos/bolo.md"])
+    }
+
+    func testWithoutVectorsThereIsNoAnswerByMeaning() async {
+        let embedder = Embedder()
+        embedder.failing = true
+        let found = await ask("felino", with: embedder)
+        XCTAssertNil(found)
+    }
+
+    func testVectorsSurviveBeingSavedAndSharedWordsBreakTies() {
+        XCTAssertEqual(BrainIndex.unpack(BrainIndex.pack([0.5, -2, 3])), [0.5, -2, 3])
+        XCTAssertEqual(BrainIndex.cosine([1, 0], [1, 0]), 1, accuracy: 0.0001)
+        XCTAssertEqual(BrainIndex.cosine([1, 0], [0, 1]), 0, accuracy: 0.0001)
+        XCTAssertEqual(BrainIndex.cosine([1, 0], [1]), 0)
+
+        let vectors: [String: [Float]] = ["a.md": [1, 0], "b.md": [1, 0], "c.md": [0, 1]]
+        // Same meaning: the note that shares words comes first, and meaning still beats words.
+        XCTAssertEqual(BrainIndex.rank(question: [1, 0], vectors: vectors, wordScores: ["b.md": 3], limit: 5), ["b.md", "a.md", "c.md"])
+        XCTAssertEqual(BrainIndex.rank(question: [1, 0], vectors: vectors, wordScores: ["c.md": 3], limit: 5), ["a.md", "b.md", "c.md"])
+        XCTAssertEqual(BrainIndex.rank(question: [1, 0], vectors: vectors, wordScores: [:], limit: 1), ["a.md"])
+        // The note with most of the question's words always has a place, even when its beginning is about something else.
+        XCTAssertEqual(BrainIndex.rank(question: [1, 0], vectors: vectors, wordScores: ["c.md": 3], limit: 2), ["a.md", "c.md"])
+    }
+}
+
+@MainActor
+final class RenamingTests: XCTestCase {
+    func testAConversationCanBeRenamedAndKeepsItsNameAfterARestart() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-rename-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let config = EngineConfig(vaultPath: nil, claudePath: nil, ollamaURL: "http://localhost:1", language: .en)
+        let store = AgentStore(folder: folder)
+        var agent = Agent.blank()
+        agent.name = "Scout"
+        store.save(agent)
+        let conversation = try XCTUnwrap(store.send("Olá", to: agent.id, config: config))
+        for _ in 0..<200 where store.isRunning(agent.id) { try await Task.sleep(for: .milliseconds(10)) }
+
+        store.renameConversation(conversation, agentID: agent.id, to: "  Plano de março  ")
+        XCTAssertEqual(store.conversation(for: agent.id).title, "Plano de março")
+        store.renameConversation(conversation, agentID: agent.id, to: "   ")
+        XCTAssertEqual(store.conversation(for: agent.id).title, "Plano de março")
+        XCTAssertEqual(AgentStore(folder: folder).conversation(for: agent.id).title, "Plano de março")
+    }
+}

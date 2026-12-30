@@ -16,6 +16,8 @@ struct ChatView: View {
     @State private var showingHistory = false
     @State private var showingWrites = false
     @State private var pasteMonitor: Any?
+    @State private var renaming: Conversation?
+    @State private var newTitle = ""
     @FocusState private var composerFocused: Bool
 
     private var conversation: Conversation { store.conversation(for: agent.id) }
@@ -56,6 +58,17 @@ struct ChatView: View {
             }
             return true
         }
+        .alert(
+            settings.t("Rename the conversation", "Mudar o nome da conversa"),
+            isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+            presenting: renaming
+        ) { chosen in
+            TextField(settings.t("Name", "Nome"), text: $newTitle)
+            Button(settings.t("Rename", "Mudar")) {
+                store.renameConversation(chosen.id, agentID: agent.id, to: newTitle)
+            }
+            Button(settings.t("Cancel", "Cancelar"), role: .cancel) {}
+        }
         .onAppear {
             composerFocused = true
             takeHandover()
@@ -72,6 +85,15 @@ struct ChatView: View {
             try? await Task.sleep(for: .seconds(0.7))
             showingHistory = popover == "history"
             showingWrites = popover == "writes"
+        }
+        .task {
+            // `-previewHandover 1` passes the last answer on to that agent, as the button under it does.
+            let defaults = UserDefaults.standard
+            guard let index = Int(defaults.string(forKey: "previewHandover") ?? ""), store.agents.indices.contains(index),
+                  store.agents[index].id != agent.id,
+                  let reply = messages.last(where: { $0.role == .agent }) else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            navigation.pass(reply.text, from: agent, to: store.agents[index].id)
         }
         #endif
     }
@@ -127,6 +149,11 @@ struct ChatView: View {
                 .popover(isPresented: $showingHistory, arrowEdge: .bottom) {
                     HistoryList(agent: agent, conversations: history, currentID: conversation.id) {
                         showingHistory = false
+                    } rename: { chosen in
+                        // Asked from the window, not from the popover, which would take the question with it when it closes.
+                        showingHistory = false
+                        newTitle = chosen.title
+                        renaming = chosen
                     }
                 }
 
@@ -357,6 +384,13 @@ struct ChatView: View {
         navigation.handover = nil
         store.startNewConversation(agent.id)
         add([handover.attachment], outOf: 1)
+        #if DEBUG
+        // With `-previewHandover`, what arrived is written down, to check it without looking at the screen.
+        if UserDefaults.standard.string(forKey: "previewHandover") != nil {
+            let report = "agent=\(agent.name) attached=\(attachments.map(\.name)) text=\(attachments.first?.text.prefix(60) ?? "") emptyConversation=\(messages.isEmpty)\n"
+            try? Data(report.utf8).write(to: AgentStore.supportFolder.appendingPathComponent("handover.txt"))
+        }
+        #endif
     }
 
     /// Pasting copied files or a copied picture attaches them. Text is pasted as always.
@@ -507,6 +541,7 @@ private struct HistoryList: View {
     let conversations: [Conversation]
     let currentID: UUID
     let close: () -> Void
+    let rename: (Conversation) -> Void
 
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var store: AgentStore
@@ -543,6 +578,7 @@ private struct HistoryList: View {
                             delete: { store.deleteConversation(conversation.id, agentID: agent.id) }
                         )
                         .contextMenu {
+                            Button(settings.t("Rename…", "Mudar o nome…")) { rename(conversation) }
                             Button(settings.t("Copy as Markdown", "Copiar em Markdown")) {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(
@@ -826,17 +862,7 @@ private struct MessageRow: View {
             if !others.isEmpty {
                 Menu {
                     ForEach(others) { other in
-                        Button(other.name) {
-                            navigation.handover = Handover(
-                                agentID: other.id,
-                                attachment: Attachment(
-                                    name: BrainVault.slug(agent.name) + ".md",
-                                    text: String(message.text.prefix(Attachment.limit)),
-                                    truncated: message.text.count > Attachment.limit
-                                )
-                            )
-                            navigation.selectedAgentID = other.id
-                        }
+                        Button(other.name) { navigation.pass(message.text, from: agent, to: other.id) }
                     }
                 } label: {
                     Label(settings.t("Pass to…", "Passar a…"), systemImage: "arrowshape.turn.up.right")
@@ -977,6 +1003,7 @@ private struct ThinkingRow: View {
         switch activity.tool {
         case "Read": verb = settings.t("reading", "a ler")
         case "Glob", "Grep", "Search": verb = settings.t("searching the brain", "a procurar no cérebro")
+        case "Index": verb = settings.t("getting to know your notes", "a conhecer as tuas notas")
         case "Write", "Edit": verb = settings.t("writing", "a gravar")
         default: verb = settings.t("working", "a trabalhar")
         }

@@ -323,6 +323,14 @@ final class AgentStore: ObservableObject {
         persistThreads(agentID)
     }
 
+    /// Gives a conversation another name. An empty name is ignored.
+    func renameConversation(_ conversationID: UUID, agentID: UUID, to title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        update(conversationID, agentID: agentID) { $0.title = String(trimmed.prefix(120)) }
+        persistThreads(agentID)
+    }
+
     func markSaved(messageID: UUID, agentID: UUID, path: String) {
         for position in (threads[agentID] ?? []).indices {
             if let index = threads[agentID]?[position].messages.firstIndex(where: { $0.id == messageID }) {

@@ -39,7 +39,7 @@
 - ✅ Routines: an agent can do one thing by itself at a set time, every day or on the weekdays you choose, while the app is running, even with the window closed
 - ✅ The squad in the menu bar: who is working, who has an answer waiting, and one click to open any agent
 - ✅ Optional opening at login, notifications when an agent answers in the background, and a shortcut (`⌃⌥⌘V`) to bring the app to the front from anywhere
-- ✅ Ollama agents find notes by meaning when an embedding model such as `nomic-embed-text` is installed
+- ✅ Ollama agents find notes by meaning across the whole vault when an embedding model such as `nomic-embed-text` is installed, even when the note shares no word with the question
 - ✅ Duplicate, export and import agents as files
 - ✅ **Save to brain** files any answer in the vault's `inbox/`, never replacing an existing note
 - ✅ Agents cannot run commands, browse the web, leave the vault, or touch its hidden folders, scripts and rules
@@ -99,7 +99,7 @@ For development, run `xcodegen generate` and open `VeniVidiVici.xcodeproj`.
 6. Drop notes, text files, PDFs or pictures on a conversation, or use the paperclip, to hand them to the agent with your next message. With the message field active, `⌘V` attaches copied files or a copied picture, such as a screenshot. Up to five files; text is cut at 40,000 characters and pictures are scaled down. Ollama agents need a model with vision to see pictures.
 7. In the agent editor, turn on **Routine** to have the agent run one instruction by itself, every day or only on the weekdays you choose. It runs in a conversation of its own, at that time or as soon as the app is opened later that day. Closing the window does not stop routines; quitting the app does. If the Second Brain folder is not there, as with an unplugged disk, routines that use the notes wait for it. In Settings, the menu bar icon can be turned off and the app can be set to open at login, so routines do not depend on you opening it. Settings also has notifications for answers that arrive while the app is not in front (clicking one opens that conversation) and the `⌃⌥⌘V` shortcut; both are off until you turn them on.
 8. **Round table** (`⇧⌘R`) asks the agents you choose the same question. Each one answers in a conversation of its own, which **Open** continues. Busy agents sit that question out. Once two or more have answered, **Compare the answers with…** asks an agent of your choice where they agree, where they differ and what it recommends.
-9. `⌘1` to `⌘9` jump to an agent and `⌘0` returns to the squad. Right-click a conversation in **History** to copy it as Markdown. **Search** (`⌘F`) looks in what you asked and in what the agents answered, across the whole squad.
+9. `⌘1` to `⌘9` jump to an agent and `⌘0` returns to the squad. Right-click a conversation in **History** to rename it or copy it as Markdown. **Search** (`⌘F`) looks in what you asked and in what the agents answered, across the whole squad.
 10. Under the last answer, **Ask again** replaces it with a new one (not offered when the answer wrote a note). **Pass to…** opens a new conversation with another agent, with the answer attached, so you can say what to do with it.
 11. **Check for updates**, in Settings, asks GitHub whether a newer version was published. It only runs when you press it.
 
@@ -110,10 +110,12 @@ The first time an agent reads a vault that lives on the Desktop or in Documents,
 | Access | Claude Code | Ollama |
 |---|---|---|
 | No access | Answers from its instructions only | Answers from its instructions only |
-| Read only | Searches and reads notes on its own | The app finds the notes that share words with each question, orders them by meaning when an embedding model is installed, and hands over the passages |
+| Read only | Searches and reads notes on its own | The app hands over the five notes closest to each question: by meaning when an embedding model is installed, by shared words otherwise |
 | Read and write | Also creates and updates notes, following the vault's own rules | Reads as above; **Save to brain** files an answer in `inbox/` |
 
 When the vault has a `CLAUDE.md` or `AGENTS.md` at its root, agents with access receive it as the rules to follow.
+
+With an embedding model installed in Ollama (`ollama pull nomic-embed-text`), the first question to an Ollama agent starts reading every note once, to learn what each is about; the conversation shows how far it has gone. The reading goes on in the background, even if you stop the answer, and its progress is saved as it goes. A question waits up to 25 seconds for it and otherwise is answered from shared words meanwhile. After that only new and changed notes are read. Vaults above 5,000 notes keep to shared words. How well meaning is matched depends on the embedding model and on the language of the notes.
 
 ### Safety
 
@@ -128,7 +130,7 @@ When the vault has a `CLAUDE.md` or `AGENTS.md` at its root, agents with access 
 
 ### Where data is kept
 
-Agents and conversations are stored in `~/Library/Application Support/VeniVidiVici/`. Pictures attached to messages are in its `pictures` folder and leave with their conversation. Copies of changed notes are in its `backups` folder and are cleared after 30 days.
+Agents and conversations are stored in `~/Library/Application Support/VeniVidiVici/`. Pictures attached to messages are in its `pictures` folder and leave with their conversation. What Ollama agents learned about the notes is in its `index` folder, as numbers only, and can be deleted at any time. Copies of changed notes are in its `backups` folder and are cleared after 30 days.
 
 ## 🧪 Testing
 
@@ -137,7 +139,7 @@ xcodegen generate
 xcodebuild -project VeniVidiVici.xcodeproj -scheme VeniVidiVici test
 ```
 
-The tests cover the pixel characters, the agent briefing, the limits given to each access level, the answer stream parsers, the vault search and its ordering by meaning, attachments and pictures, conversations and their history, search across agents, asking again, the round table, routines and their weekdays, export and import, files saved by earlier versions, the copies kept before a note is changed, Markdown tables, and the rule that saving never replaces a note.
+The tests cover the pixel characters, the agent briefing, the limits given to each access level, the answer stream parsers, the vault search, its ordering by meaning and the saved index of notes, attachments and pictures, conversations and their history, search across agents, asking again, the round table, routines and their weekdays, export and import, files saved by earlier versions, the copies kept before a note is changed, Markdown tables, and the rule that saving never replaces a note.
 
 ## 📄 License
 

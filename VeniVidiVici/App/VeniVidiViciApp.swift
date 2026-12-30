@@ -301,6 +301,20 @@ final class Navigation: ObservableObject {
     func startNewAgent() {
         editing = Agent.blank()
     }
+
+    /// Hands an answer of one agent to another: its conversation opens with the answer attached as a file.
+    func pass(_ answer: String, from agent: Agent, to other: UUID) {
+        handover = Handover(
+            agentID: other,
+            attachment: Attachment(
+                name: BrainVault.slug(agent.name) + ".md",
+                text: String(answer.prefix(Attachment.limit)),
+                truncated: answer.count > Attachment.limit
+            )
+        )
+        showingRoundTable = false
+        selectedAgentID = other
+    }
 }
 
 struct RootView: View {

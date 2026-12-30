@@ -49,9 +49,55 @@ enum BrainVault {
         let score: Int
     }
 
+    /// Every note in the vault, or in the focus folders, without reading any of them.
+    static func notes(vaultPath: String, folders: [String]) -> [BrainIndex.Note] {
+        let root = URL(fileURLWithPath: vaultPath)
+        let roots = folders.isEmpty ? [root] : folders.map { root.appendingPathComponent($0) }
+        var found: [BrainIndex.Note] = []
+        for start in roots {
+            guard let walker = FileManager.default.enumerator(
+                at: start,
+                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for case let url as URL in walker {
+                if skippedFolders.contains(url.lastPathComponent.lowercased()) {
+                    walker.skipDescendants()
+                    continue
+                }
+                guard url.pathExtension.lowercased() == "md",
+                      let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+                      let size = values.fileSize, size > 0 else { continue }
+                found.append(BrainIndex.Note(
+                    path: relativePath(of: url, in: root),
+                    url: url,
+                    modified: values.contentModificationDate?.timeIntervalSince1970 ?? 0,
+                    size: size
+                ))
+            }
+        }
+        return found
+    }
+
     /// The notes that share words with the question, best first.
     static func candidates(query: String, vaultPath: String, folders: [String], limit: Int) -> [Candidate] {
         let terms = keywords(in: query)
+        return scored(terms: terms, vaultPath: vaultPath, folders: folders)
+            .sorted { $0.score == $1.score ? $0.path < $1.path : $0.score > $1.score }
+            .prefix(limit)
+            .map { Candidate(excerpt: Excerpt(path: $0.path, text: passage(from: $0.text, terms: terms)), score: $0.score) }
+    }
+
+    /// How often the question's words appear in each note that has any of them.
+    static func wordScores(query: String, vaultPath: String, folders: [String]) -> [String: Int] {
+        var scores: [String: Int] = [:]
+        for note in scored(terms: keywords(in: query), vaultPath: vaultPath, folders: folders) {
+            scores[note.path] = max(scores[note.path] ?? 0, note.score)
+        }
+        return scores
+    }
+
+    private static func scored(terms: [String], vaultPath: String, folders: [String]) -> [(score: Int, path: String, text: String)] {
         guard !terms.isEmpty else { return [] }
         let root = URL(fileURLWithPath: vaultPath)
         let roots = folders.isEmpty ? [root] : folders.map { root.appendingPathComponent($0) }
@@ -64,7 +110,7 @@ enum BrainVault {
                 options: [.skipsHiddenFiles]
             ) else { continue }
             for case let url as URL in walker {
-                if skippedFolders.contains(url.lastPathComponent) {
+                if skippedFolders.contains(url.lastPathComponent.lowercased()) {
                     walker.skipDescendants()
                     continue
                 }
@@ -83,9 +129,6 @@ enum BrainVault {
             }
         }
         return scored
-            .sorted { $0.score == $1.score ? $0.path < $1.path : $0.score > $1.score }
-            .prefix(limit)
-            .map { Candidate(excerpt: Excerpt(path: $0.path, text: passage(from: $0.text, terms: terms)), score: $0.score) }
     }
 
     /// Orders candidates by how close their meaning is to the question, with the shared words as a tiebreaker.

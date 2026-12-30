@@ -73,8 +73,68 @@ enum OllamaEngine {
         return vectors
     }
 
-    /// Passages for the question: by meaning when an embedding model is installed, by shared words otherwise.
-    static func excerpts(for request: EngineRequest, vaultPath: String) async -> [BrainVault.Excerpt] {
+    /// Passages for the question: by meaning across the whole vault when an embedding model is installed,
+    /// by shared words otherwise. `progress` says how far the first reading of the vault has gone.
+    static func excerpts(
+        for request: EngineRequest,
+        vaultPath: String,
+        indexFolder: URL = AgentStore.supportFolder.appendingPathComponent("index", isDirectory: true),
+        progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void = { _, _ in }
+    ) async -> [BrainVault.Excerpt] {
+        let address = request.config.ollamaURL
+        let question = request.question ?? request.userText
+        if let model = await embeddingModel(at: address),
+           let found = await excerptsByMeaning(
+               question: question,
+               vaultPath: vaultPath,
+               folders: request.agent.folders,
+               key: vaultPath + "\n" + model,
+               indexFolder: indexFolder,
+               embed: { await embed($0, model: model, at: address) },
+               progress: progress
+           ) {
+            return found
+        }
+        return await excerptsByWords(for: request, vaultPath: vaultPath)
+    }
+
+    /// The notes closest in meaning to the question, out of every note the agent may read.
+    /// Nil when the vault is too large, or its notes are not all known yet: reading them goes on
+    /// in the background, and until it ends the answer comes from shared words.
+    static func excerptsByMeaning(
+        question: String,
+        vaultPath: String,
+        folders: [String],
+        key: String,
+        indexFolder: URL,
+        patience: Duration = .seconds(25),
+        embed: @escaping BrainIndex.Embed,
+        progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void = { _, _ in }
+    ) async -> [BrainVault.Excerpt]? {
+        let terms = BrainVault.keywords(in: question)
+        // A greeting or a word of thanks asks nothing of the notes.
+        guard !terms.isEmpty else { return [] }
+        let notes = BrainVault.notes(vaultPath: vaultPath, folders: folders)
+        guard !notes.isEmpty, notes.count <= BrainIndex.maximumNotes,
+              let vectors = await BrainIndex.shared.vectors(
+                  for: notes, folders: folders, key: key, folder: indexFolder, patience: patience, embed: embed, progress: progress
+              ),
+              let asked = await embed([String(question.prefix(2000))])?.first else { return nil }
+        let ranked = BrainIndex.rank(
+            question: asked.map { Float($0) },
+            vectors: vectors,
+            wordScores: BrainVault.wordScores(query: question, vaultPath: vaultPath, folders: folders),
+            limit: 5
+        )
+        let places = Dictionary(notes.map { ($0.path, $0.url) }, uniquingKeysWith: { first, _ in first })
+        return ranked.compactMap { path in
+            guard let url = places[path], let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+            return BrainVault.Excerpt(path: path, text: BrainVault.passage(from: text, terms: terms))
+        }
+    }
+
+    /// The notes that share words with the question, ordered by meaning when an embedding model answers.
+    static func excerptsByWords(for request: EngineRequest, vaultPath: String) async -> [BrainVault.Excerpt] {
         let address = request.config.ollamaURL
         let question = request.question ?? request.userText
         let candidates = BrainVault.candidates(
@@ -129,7 +189,12 @@ enum OllamaEngine {
                     var excerpts: [BrainVault.Excerpt] = []
                     if request.agent.brainAccess != .none, let vault = request.config.vaultPath {
                         continuation.yield(.tool(name: "Search", detail: ""))
-                        excerpts = await OllamaEngine.excerpts(for: request, vaultPath: vault)
+                        excerpts = await OllamaEngine.excerpts(for: request, vaultPath: vault) { done, total in
+                            // Only the first time, or after many notes changed, is there something to wait for.
+                            if total > BrainIndex.batch { continuation.yield(.tool(name: "Index", detail: "\(done)/\(total)")) }
+                        }
+                        try Task.checkCancellation()
+                        continuation.yield(.tool(name: "Search", detail: ""))
                         if !excerpts.isEmpty {
                             continuation.yield(.sources(excerpts.map(\.path)))
                         }
