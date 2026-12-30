@@ -22,6 +22,9 @@ struct ChatView: View {
     @State private var editing = false
     /// What was in the message field before the question took its place.
     @State private var setAside: (draft: String, attachments: [Attachment])?
+    /// False once the reader scrolls up while an answer arrives, so it is not pulled back down.
+    @State private var followsEnd = true
+    @State private var scrollMonitor: Any?
     @FocusState private var composerFocused: Bool
 
     private var conversation: Conversation { store.conversation(for: agent.id) }
@@ -73,7 +76,7 @@ struct ChatView: View {
             }
             Button(settings.t("Cancel", "Cancelar"), role: .cancel) {}
         }
-        .onChange(of: store.conversation(for: agent.id).id) {
+        .onChange(of: store.current[agent.id]) {
             // The question being edited belongs to the conversation that was left.
             if editing {
                 editing = false
@@ -90,12 +93,26 @@ struct ChatView: View {
         }
         .onAppear {
             composerFocused = true
+            // What was being written when this conversation was left comes back.
+            if let kept = navigation.drafts.removeValue(forKey: agent.id), navigation.handover?.agentID != agent.id {
+                draft = kept.text
+                attachments = kept.attachments
+            }
             takeHandover()
             watchPaste()
+            watchScroll()
         }
         .onDisappear {
             if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
             pasteMonitor = nil
+            if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+            scrollMonitor = nil
+            // A question being edited is not a message in the making: what it replaced is.
+            let text = editing ? setAside?.draft ?? "" : draft
+            let files = editing ? setAside?.attachments ?? [] : attachments
+            if store.agent(agent.id) != nil, !text.isEmpty || !files.isEmpty {
+                navigation.drafts[agent.id] = (text, files)
+            }
         }
         #if DEBUG
         .task {
@@ -260,6 +277,8 @@ struct ChatView: View {
                             .transition(.opacity)
                     }
                     Color.clear.frame(height: 1).id("end")
+                        // Back at the end, the answer is followed again.
+                        .onAppear { followsEnd = true }
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 20)
@@ -268,11 +287,16 @@ struct ChatView: View {
                 .animation(.spring(response: 0.38, dampingFraction: 0.82), value: messages.count)
             }
             .onAppear { proxy.scrollTo("end", anchor: .bottom) }
-            .onChange(of: messages.last?.text.count) { proxy.scrollTo("end", anchor: .bottom) }
+            .onChange(of: messages.last?.text.count) {
+                if followsEnd { proxy.scrollTo("end", anchor: .bottom) }
+            }
             .onChange(of: messages.count) {
+                followsEnd = true
                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) }
             }
-            .onChange(of: store.runs[agent.id]) { proxy.scrollTo("end", anchor: .bottom) }
+            .onChange(of: store.runs[agent.id]) {
+                if followsEnd { proxy.scrollTo("end", anchor: .bottom) }
+            }
         }
     }
 
@@ -444,7 +468,8 @@ struct ChatView: View {
     private func add(_ loaded: [Attachment], outOf wanted: Int) {
         guard !rewording else { return }
         let room = max(0, Attachment.maximumCount - attachments.count)
-        if loaded.count < wanted || loaded.count > room { attachmentProblem = true }
+        // The warning is about the latest files only.
+        attachmentProblem = loaded.count < wanted || loaded.count > room
         attachments += loaded.prefix(room)
     }
 
@@ -464,6 +489,17 @@ struct ChatView: View {
     }
 
     /// Pasting copied files or a copied picture attaches them. Text is pasted as always.
+    /// Scrolling up while an answer arrives means reading what came before: the view stops following the end.
+    private func watchScroll() {
+        guard scrollMonitor == nil else { return }
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            if event.scrollingDeltaY > 0, event.window?.identifier?.rawValue.hasPrefix(MenuBarSquad.windowID) == true {
+                MainActor.assumeIsolated { followsEnd = false }
+            }
+            return event
+        }
+    }
+
     private func watchPaste() {
         guard pasteMonitor == nil else { return }
         let name = settings.t("Pasted picture", "Imagem colada") + ".jpg"
@@ -682,6 +718,8 @@ private struct HistoryRow: View {
 
     @EnvironmentObject private var settings: AppSettings
     @State private var hovering = false
+    /// The bin was pressed once: pressing again deletes.
+    @State private var confirming = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -701,8 +739,17 @@ private struct HistoryRow: View {
             }
             .buttonStyle(.plain)
 
-            if hovering {
-                Button(action: delete) {
+            if confirming {
+                // Nothing brings a deleted conversation back: it takes a second press.
+                Button(settings.t("Delete?", "Apagar?"), action: delete)
+                    .buttonStyle(.plain)
+                    .font(Theme.label(10.5))
+                    .foregroundStyle(Theme.danger)
+                    .help(settings.t("Press again to delete this conversation for good.", "Carrega outra vez para apagar esta conversa de vez."))
+            } else if hovering {
+                Button {
+                    confirming = true
+                } label: {
                     Image(systemName: "trash").font(.system(size: 11, weight: .bold))
                 }
                 .buttonStyle(.plain)

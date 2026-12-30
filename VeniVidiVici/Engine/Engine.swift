@@ -14,6 +14,8 @@ enum EngineEvent: Equatable {
     case text(String)
     /// The agent used a tool, for example reading a note.
     case tool(name: String, detail: String)
+    /// The agent was refused a note it tried to read: it is not one of its sources.
+    case refused(String)
     /// The agent is about to create or change this file.
     case willWrite(String)
     /// A copy of a note was kept before the agent changed it: vault-relative path and where the copy is.

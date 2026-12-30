@@ -62,6 +62,24 @@ final class ClaudeEngineTests: XCTestCase {
         }
     }
 
+    func testFocusFoldersKeepAnAgentOutOfTheOtherFolders() throws {
+        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-focus-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: vault) }
+        for folder in ["projetos", "diario", "Contas", ".obsidian"] {
+            try FileManager.default.createDirectory(at: vault.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        try "x".write(to: vault.appendingPathComponent("raiz.md"), atomically: true, encoding: .utf8)
+        let root = vault.resolvingSymlinksInPath().path
+        let focused = ClaudeEngine.protectionSettings(vaultPath: vault.path, focus: ["projetos", "contas"])
+        XCTAssertTrue(focused.contains("Read(/\(root)/diario/**)"))
+        XCTAssertTrue(focused.contains("Edit(/\(root)/diario/**)"))
+        XCTAssertFalse(focused.contains("(/\(root)/projetos/**)"))
+        XCTAssertFalse(focused.contains("(/\(root)/Contas/**)"))
+        XCTAssertFalse(focused.contains("raiz.md"))
+        // Without focus folders the whole vault is open.
+        XCTAssertFalse(ClaudeEngine.protectionSettings(vaultPath: vault.path).contains("/diario/"))
+    }
+
     func testOnlyWritersAcceptEdits() {
         XCTAssertFalse(ClaudeEngine.arguments(for: request(.read), newSessionID: "abc").contains("acceptEdits"))
         XCTAssertTrue(ClaudeEngine.arguments(for: request(.readWrite), newSessionID: "abc").contains("acceptEdits"))
@@ -70,6 +88,10 @@ final class ClaudeEngineTests: XCTestCase {
     func testVaultMachineryIsProtected() {
         let rules = ClaudeEngine.protectionSettings(vaultPath: "/tmp/vvv-vault")
         for expected in ["/.brain/**)", "/.obsidian/**)", "/.git/**)", "/CLAUDE.md)", "/**/*.sh)", "/**/*.py)", "/**/*.zsh)", "/**/Makefile)", "Read(//tmp/vvv-vault/.*)", "Edit(//tmp/vvv-vault/.*)"] {
+            XCTAssertTrue(rules.contains(expected), expected)
+        }
+        // Hidden files and folders further in are as private as the ones at the root.
+        for expected in ["Read(//tmp/vvv-vault/**/.*)", "Edit(//tmp/vvv-vault/**/.*)", "Read(//tmp/vvv-vault/**/.*/**)", "Edit(//tmp/vvv-vault/**/.*/**)"] {
             XCTAssertTrue(rules.contains(expected), expected)
         }
         XCTAssertTrue(ClaudeEngine.arguments(for: request(.read), newSessionID: "abc").contains("--settings"))
@@ -183,12 +205,12 @@ final class BrainVaultTests: XCTestCase {
     }
 
     func testSearchFindsTheMatchingNoteAndSkipsArchiveAndHiddenFolders() {
-        let results = BrainVault.candidates(query: "Como está a candidatura à Acme?", vaultPath: vault.path, folders: [], limit: 5).map(\.excerpt)
+        let results = BrainVault.excerpts(query: "Como está a candidatura à Acme?", vaultPath: vault.path, folders: [], limit: 5)
         XCTAssertEqual(results.map(\.path), ["deals/acme.md"])
     }
 
     func testSearchRespectsFocusFolders() {
-        XCTAssertTrue(BrainVault.candidates(query: "candidatura Acme", vaultPath: vault.path, folders: ["diario"], limit: 5).isEmpty)
+        XCTAssertTrue(BrainVault.excerpts(query: "candidatura Acme", vaultPath: vault.path, folders: ["diario"], limit: 5).isEmpty)
     }
 
     func testKeywordsIgnoreAccentsAndFillerWords() {
@@ -464,6 +486,14 @@ final class BackupTests: XCTestCase {
         XCTAssertEqual(parser.parse(line: whole), [.tool(name: "Write", detail: "/vault/inbox/a.md")])
     }
 
+    func testANoteThatWasRefusedIsToldApartFromOneThatWasRead() {
+        var parser = ClaudeStreamParser()
+        let calls = #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"r1","name":"Read","input":{"file_path":"/vault/a.md"}},{"type":"tool_use","id":"r2","name":"Read","input":{"file_path":"/vault/.env"}}]}}"#
+        XCTAssertEqual(parser.parse(line: calls), [.tool(name: "Read", detail: "/vault/a.md"), .tool(name: "Read", detail: "/vault/.env")])
+        let answers = #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"r1","content":"texto"},{"type":"tool_result","tool_use_id":"r2","is_error":true,"content":"denied"}]}}"#
+        XCTAssertEqual(parser.parse(line: answers), [.refused("/vault/.env")])
+    }
+
     func testWithoutPiecesTheFinishedCallStillAnnouncesTheFile() {
         var parser = ClaudeStreamParser()
         let whole = #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t9","name":"Edit","input":{"file_path":"/vault/a.md"}}]}}"#
@@ -472,28 +502,6 @@ final class BackupTests: XCTestCase {
 }
 
 final class SemanticSearchTests: XCTestCase {
-    private func candidate(_ path: String, score: Int) -> BrainVault.Candidate {
-        BrainVault.Candidate(excerpt: BrainVault.Excerpt(path: path, text: path), score: score)
-    }
-
-    func testCosine() {
-        XCTAssertEqual(BrainVault.cosine([1, 0], [1, 0]), 1, accuracy: 0.0001)
-        XCTAssertEqual(BrainVault.cosine([1, 0], [0, 1]), 0, accuracy: 0.0001)
-        XCTAssertEqual(BrainVault.cosine([1, 0], [1]), 0)
-        XCTAssertEqual(BrainVault.cosine([0, 0], [1, 1]), 0)
-    }
-
-    func testMeaningBeatsSharedWords() {
-        let candidates = [candidate("words.md", score: 9), candidate("meaning.md", score: 2)]
-        let ranked = BrainVault.rerank(candidates, vectors: [[1, 0], [0.2, 1], [1, 0.1]], limit: 1)
-        XCTAssertEqual(ranked.map(\.path), ["meaning.md"])
-    }
-
-    func testWithoutVectorsTheWordOrderIsKept() {
-        let candidates = [candidate("a.md", score: 9), candidate("b.md", score: 2)]
-        XCTAssertEqual(BrainVault.rerank(candidates, vectors: [[1, 0]], limit: 5).map(\.path), ["a.md", "b.md"])
-    }
-
     func testEmbeddingAnswers() {
         let data = Data(#"{"embeddings":[[0.5,1],[2,3]]}"#.utf8)
         XCTAssertEqual(OllamaEngine.parseEmbeddings(data, expected: 2), [[0.5, 1], [2, 3]])
@@ -507,6 +515,10 @@ final class SemanticSearchTests: XCTestCase {
     func testPathsAreSeenFromTheVault() {
         XCTAssertEqual(BrainVault.relativePath("/v/brain/inbox/a.md", vaultPath: "/v/brain"), "inbox/a.md")
         XCTAssertEqual(BrainVault.relativePath("inbox/a.md", vaultPath: "/v/brain"), "inbox/a.md")
+        XCTAssertEqual(BrainVault.relativePath("./inbox/a.md", vaultPath: "/v/brain"), "inbox/a.md")
+        XCTAssertEqual(BrainVault.relativePath("/v/brain/./inbox/a.md", vaultPath: "/v/brain"), "inbox/a.md")
+        XCTAssertEqual(BrainVault.relativePath("/V/Brain/inbox/a.md", vaultPath: "/v/brain"), "inbox/a.md")
+        XCTAssertNil(BrainVault.relativePath("/v/brainstorm/a.md", vaultPath: "/v/brain"))
         XCTAssertNil(BrainVault.relativePath("/v/brain-other/a.md", vaultPath: "/v/brain"))
         XCTAssertNil(BrainVault.relativePath("../a.md", vaultPath: "/v/brain"))
         XCTAssertNil(BrainVault.relativePath("/v/brain/a.md", vaultPath: nil))
@@ -1226,11 +1238,15 @@ final class AnsweringTests: XCTestCase {
         let conversation = try XCTUnwrap(store.send("Qual é o plano?", to: agent.id, config: config))
         try await waitUntilIdle(store, agent.id)
         XCTAssertTrue(store.canEditQuestion(agent.id))
+        // The table's question stays what it is, with the table on screen or not.
+        store.roundConversations = [conversation]
         store.watch([conversation])
+        XCTAssertFalse(store.canEditQuestion(agent.id))
+        store.watch([])
         XCTAssertFalse(store.canEditQuestion(agent.id))
         XCTAssertFalse(store.retry(agent.id, config: config, asking: "Outra pergunta"))
         XCTAssertEqual(store.messages(for: agent.id).map(\.text), ["Qual é o plano?", "fresh"])
-        store.watch([])
+        store.roundConversations = []
         XCTAssertTrue(store.canEditQuestion(agent.id))
 
         // Stopped before anything arrives: the question and its answer are back as they were.
@@ -1243,6 +1259,86 @@ final class AnsweringTests: XCTestCase {
         store.stop(agent.id)
         XCTAssertEqual(store.messages(for: agent.id).map(\.text), ["Qual é o plano?", "fresh"])
         XCTAssertEqual(store.conversation(for: agent.id).title, "Qual é o plano?")
+    }
+
+    func testStoppingAnAgentOverAndOverNeverBringsTheAppDown() async throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        let agent = hired(store)
+        let slow = folder.appendingPathComponent("slow.sh")
+        try "#!/bin/sh\ncat > /dev/null\necho '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}'\nexec sleep 5\n".write(to: slow, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: slow.path)
+        let waiting = EngineConfig(vaultPath: nil, claudePath: slow.path, ollamaURL: "http://localhost:1", language: .en)
+        // `exec` leaves one process holding the output: stopped, it closes at once, while the process is still on its way out.
+        for round in 0..<40 {
+            store.send("Pergunta \(round)", to: agent.id, config: waiting)
+            // Long enough for the engine to be running, and at a different moment each time.
+            try await Task.sleep(for: .milliseconds(20 + round * 3))
+            store.stop(agent.id)
+            XCTAssertFalse(store.isRunning(agent.id))
+        }
+        // The engine tasks that were stopped get to finish.
+        try await Task.sleep(for: .milliseconds(400))
+    }
+
+    func testAnAnswerThatSaysNothingIsToldAndANoteChangedInSilenceStillShows() async throws {
+        let vault = folder.appendingPathComponent("vault")
+        try FileManager.default.createDirectory(at: vault.appendingPathComponent("inbox"), withIntermediateDirectories: true)
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        var agent = Agent.blank()
+        agent.name = "Scribe"
+        agent.engine = .claude
+        agent.brainAccess = .readWrite
+        store.save(agent)
+
+        let silent = folder.appendingPathComponent("silent.sh")
+        try "#!/bin/sh\ncat > /dev/null\necho '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s1\"}'\necho '{\"type\":\"result\",\"is_error\":false,\"result\":\"\"}'\n".write(to: silent, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: silent.path)
+        store.send("Olá", to: agent.id, config: EngineConfig(vaultPath: vault.path, claudePath: silent.path, ollamaURL: "http://localhost:1", language: .en))
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.messages(for: agent.id).map(\.role), [.user, .error])
+        XCTAssertEqual(store.messages(for: agent.id).last?.text, EngineError.unfinished.text(.en))
+
+        // Writes a note and fails before saying a word.
+        let note = vault.appendingPathComponent("inbox/x.md").path
+        let writer = folder.appendingPathComponent("writer.sh")
+        try """
+        #!/bin/sh
+        cat > /dev/null
+        echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"\(note)","content":"x"}}]}}'
+        echo x > '\(note)'
+        echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}'
+        echo '{"type":"result","is_error":true,"result":"limit reached"}'
+        """.write(to: writer, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: writer.path)
+        store.startNewConversation(agent.id)
+        store.send("Escreve", to: agent.id, config: EngineConfig(vaultPath: vault.path, claudePath: writer.path, ollamaURL: "http://localhost:1", language: .en))
+        try await waitUntilIdle(store, agent.id)
+        let messages = store.messages(for: agent.id)
+        XCTAssertEqual(messages.map(\.role), [.user, .agent, .error])
+        XCTAssertEqual(messages[1].written, ["inbox/x.md"])
+        // What it wrote would be written twice by asking again.
+        XCTAssertFalse(store.canRetry(agent.id))
+    }
+
+    func testAnswersThatArriveWithTheAppInTheBackgroundCountAsUnread() async throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        let agent = hired(store)
+        store.visibleAgentID = agent.id
+        store.isLooking = false
+        let conversation = try XCTUnwrap(store.send("Olá", to: agent.id, config: config))
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertTrue(store.unread.contains(agent.id))
+        // Back in front with that conversation on screen: it has been seen.
+        store.isLooking = true
+        XCTAssertFalse(store.unread.contains(agent.id))
+
+        // A conversation deleted before it was read leaves no mark behind.
+        store.isLooking = false
+        store.send("Outra", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertTrue(store.unread.contains(agent.id))
+        store.deleteConversation(conversation, agentID: agent.id)
+        XCTAssertFalse(store.unread.contains(agent.id))
     }
 
     func testAConversationNamedAfterItsQuestionFollowsTheEditedOne() async throws {

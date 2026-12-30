@@ -20,7 +20,8 @@ struct SearchView: View {
                     .textFieldStyle(.plain)
                     .font(Theme.body(14.5))
                     .focused($focused)
-                    .onSubmit { if let first = hits.first { open(first) } }
+                    // What is typed right now, not what was found a moment ago.
+                    .onSubmit { if let first = store.search(query, limit: 1).first { open(first) } }
                 Button(settings.t("Close", "Fechar")) { dismiss() }
                     .buttonStyle(SoftButtonStyle())
                     .keyboardShortcut(.cancelAction)

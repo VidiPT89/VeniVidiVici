@@ -32,19 +32,28 @@ enum ClaudeEngine {
         }
     }
 
-    /// Rules that keep agents away from the vault's machinery: hidden folders are off limits,
-    /// and scripts, configuration and the vault's own rules cannot be changed.
-    static func protectionSettings(vaultPath: String) -> String {
+    /// Rules that keep agents away from the vault's machinery: hidden files and folders are off limits
+    /// wherever they are, and scripts, configuration and the vault's own rules cannot be changed.
+    /// With focus folders, the other folders of the vault are off limits too.
+    static func protectionSettings(vaultPath: String, focus: [String] = []) -> String {
         let root = URL(fileURLWithPath: vaultPath).resolvingSymlinksInPath().path
         var hidden: Set<String> = [".brain", ".obsidian", ".claude", ".git"]
+        var others: [String] = []
         let entries = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
-        for entry in entries where entry.hasPrefix(".") {
+        for entry in entries {
             var isDirectory: ObjCBool = false
-            if FileManager.default.fileExists(atPath: root + "/" + entry, isDirectory: &isDirectory), isDirectory.boolValue {
+            guard FileManager.default.fileExists(atPath: root + "/" + entry, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
+            if entry.hasPrefix(".") {
                 hidden.insert(entry)
+            } else if !focus.isEmpty, !focus.contains(where: { $0.caseInsensitiveCompare(entry) == .orderedSame }) {
+                others.append(entry)
             }
         }
         var deny: [String] = []
+        for folder in others.sorted() {
+            deny.append("Read(/\(root)/\(folder)/**)")
+            deny.append("Edit(/\(root)/\(folder)/**)")
+        }
         for folder in hidden.sorted() {
             deny.append("Read(/\(root)/\(folder)/**)")
             deny.append("Edit(/\(root)/\(folder)/**)")
@@ -52,6 +61,11 @@ enum ClaudeEngine {
         // Hidden files at the root, such as .env, are as private as the hidden folders.
         deny.append("Read(/\(root)/.*)")
         deny.append("Edit(/\(root)/.*)")
+        // And so are the hidden files and folders further in.
+        for pattern in ["**/.*", "**/.*/**"] {
+            deny.append("Read(/\(root)/\(pattern))")
+            deny.append("Edit(/\(root)/\(pattern))")
+        }
         for name in ["CLAUDE.md", "AGENTS.md"] {
             deny.append("Edit(/\(root)/\(name))")
         }
@@ -97,7 +111,7 @@ enum ClaudeEngine {
             arguments += ["--allowedTools", tools.joined(separator: ",")]
         }
         if !tools.isEmpty, let vault = request.config.vaultPath {
-            arguments += ["--settings", protectionSettings(vaultPath: vault)]
+            arguments += ["--settings", protectionSettings(vaultPath: vault, focus: agent.folders)]
         }
         if tools.contains("Write") {
             arguments += ["--permission-mode", "acceptEdits"]
@@ -168,6 +182,8 @@ enum ClaudeEngine {
                     try process.run()
                     running.add(process)
                     defer { running.remove(process) }
+                    // Stopped while it was starting: nobody else is left to end it.
+                    if Task.isCancelled { process.terminate() }
                     // Read as it comes, so a talkative failure cannot fill the pipe and stall the process.
                     let complaints = Task.detached { errors.fileHandleForReading.readDataToEndOfFile() }
                     try? input.fileHandleForWriting.write(contentsOf: ClaudeEngine.input(for: request))
@@ -175,6 +191,8 @@ enum ClaudeEngine {
 
                     var parser = ClaudeStreamParser()
                     let backups = BrainBackup.newRunFolder()
+                    /// Notes with no copy to keep, such as the ones this reply created: what they hold later is the agent's own.
+                    var uncopied: Set<String> = []
                     for try await line in output.fileHandleForReading.bytes.lines {
                         for event in parser.parse(line: line) {
                             guard case .willWrite(let path) = event else {
@@ -182,12 +200,17 @@ enum ClaudeEngine {
                                 continue
                             }
                             // Copied right here, before the engine gets to change the note.
+                            guard !uncopied.contains(path) else { continue }
                             if let kept = BrainBackup.keep(path, vaultPath: request.config.vaultPath, in: backups) {
                                 continuation.yield(.kept(path: kept.path, copy: kept.copy))
+                            } else {
+                                uncopied.insert(path)
                             }
                         }
                     }
                     for await _ in ended { break }
+                    // Stopped: the engine may still be on its way out, and asking a live process how it ended would crash the app.
+                    if Task.isCancelled || process.isRunning { throw CancellationError() }
 
                     if let failure = parser.failure {
                         throw failure.isEmpty ? EngineError.unfinished : EngineError.failed(failure)
@@ -266,6 +289,8 @@ struct ClaudeStreamParser {
     private var partialsSeen = false
     /// Notes the agent asked to write, by tool call, until the vault answers.
     private var pendingWrites: [String: String] = [:]
+    /// Notes being read, by tool call, until the answer says whether they were handed over.
+    private var pendingReads: [String: String] = [:]
     /// Write calls still arriving piece by piece: position in the reply, call and what came so far.
     private var arrivingWrites: [Int: (id: String, input: String)] = [:]
     /// Write calls whose file was already announced.
@@ -343,6 +368,7 @@ struct ClaudeStreamParser {
                         pendingWrites[id] = detail
                         if announced.insert(id).inserted { events.append(.willWrite(detail)) }
                     }
+                    if name == "Read", let id = block["id"] as? String, !detail.isEmpty { pendingReads[id] = detail }
                     events.append(.tool(name: name, detail: detail))
                 case "text":
                     // Only used when partial messages did not arrive.
@@ -362,11 +388,10 @@ struct ClaudeStreamParser {
                   let content = message["content"] as? [[String: Any]] else { return [] }
             var events: [EngineEvent] = []
             for block in content where block["type"] as? String == "tool_result" {
-                guard let id = block["tool_use_id"] as? String,
-                      let path = pendingWrites.removeValue(forKey: id) else { continue }
-                if block["is_error"] as? Bool != true {
-                    events.append(.wrote(path))
-                }
+                guard let id = block["tool_use_id"] as? String else { continue }
+                let failed = block["is_error"] as? Bool == true
+                if let path = pendingReads.removeValue(forKey: id), failed { events.append(.refused(path)) }
+                if let path = pendingWrites.removeValue(forKey: id), !failed { events.append(.wrote(path)) }
             }
             return events
 

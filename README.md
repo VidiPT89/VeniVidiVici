@@ -24,7 +24,7 @@
 - ✅ Connected to your Second Brain (a folder of Markdown notes, such as an Obsidian vault), with access chosen per agent: none, read only, or read and write
 - ✅ No Second Brain? The app creates a starter one in one click, or works without notes
 - ✅ Tells you on the first screen when neither Claude Code nor Ollama is available
-- ✅ Focus folders keep an agent inside the part of the vault that matters for its job
+- ✅ Focus folders keep an agent inside the part of the vault that matters for its job: the other folders are closed to it
 - ✅ Two engines per agent: Claude Code (uses the subscription you already have) or a local model through Ollama (free and offline)
 - ✅ Live answers with Markdown, tables included, and a status line that shows the note the agent is reading or writing
 - ✅ Several conversations per agent, with a searchable history that can be copied as Markdown
@@ -99,7 +99,7 @@ For development, run `xcodegen generate` and open `VeniVidiVici.xcodeproj`.
 6. Drop notes, text files, PDFs or pictures on a conversation, or use the paperclip, to hand them to the agent with your next message. With the message field active, `⌘V` attaches copied files or a copied picture, such as a screenshot. Up to five files; text is cut at 40,000 characters and pictures are scaled down. Ollama agents need a model with vision to see pictures.
 7. In the agent editor, turn on **Routine** to have the agent run one instruction by itself, every day or only on the weekdays you choose. It runs in a conversation of its own, at that time or as soon as the app is opened later that day. Closing the window does not stop routines; quitting the app does. If the Second Brain folder is not there, as with an unplugged disk, routines that use the notes wait for it. In Settings, the menu bar icon can be turned off and the app can be set to open at login, so routines do not depend on you opening it. Settings also has notifications for answers that arrive while the app is not in front (clicking one opens that conversation) and the `⌃⌥⌘V` shortcut; both are off until you turn them on.
 8. **Round table** (`⇧⌘R`) asks the agents you choose the same question. Each one answers in a conversation of its own, which **Open** continues. Busy agents sit that question out. Once two or more have answered, **Compare the answers with…** asks an agent of your choice where they agree, where they differ and what it recommends.
-9. `⌘1` to `⌘9` jump to an agent and `⌘0` returns to the squad. Right-click a conversation in **History** to rename it or copy it as Markdown. **Search** (`⌘F`) looks in what you asked and in what the agents answered, across the whole squad.
+9. `⌘1` to `⌘9` jump to an agent and `⌘0` returns to the squad. Right-click a conversation in **History** to rename it or copy it as Markdown; the bin next to it deletes it, on a second press. What you were writing to an agent is still there when you come back to it. **Search** (`⌘F`) looks in what you asked and in what the agents answered, across the whole squad.
 10. Under the last answer, **Ask again** replaces it with a new one, and **Edit question** puts your last question back in the message field, to change it and ask again; what was attached to it stays. Neither is offered when the answer wrote a note, and a question asked at the round table cannot be edited. **Pass to…** opens a new conversation with another agent, with the answer attached, so you can say what to do with it.
 11. **Check for updates**, in Settings, asks GitHub whether a newer version was published. It only runs when you press it.
 
@@ -121,7 +121,8 @@ With an embedding model installed in Ollama (`ollama pull nomic-embed-text`), th
 
 - Agents run without a shell, without web access and without connectors.
 - Reading and writing are confined to the vault folder.
-- Hidden folders (such as `.obsidian` and `.git`), scripts, configuration files and the vault's root rules are protected from changes.
+- Hidden files and folders (such as `.obsidian`, `.git` and any `.env`), wherever they are in the vault, cannot be read or changed. Scripts, configuration files and the vault's root rules are protected from changes.
+- An agent with focus folders cannot read or change notes in the vault's other folders. Notes at the root of the vault stay readable.
 - Agents are told never to delete, move or rename notes, and they have no tool to do so.
 - Before an agent changes an existing note, the app copies it to its own folder. **Earlier version**, next to the note in the answer, shows that copy in the Finder or puts it back after you confirm; the version it replaces is kept as a copy too.
 - Quitting the app stops any agent that is still working.

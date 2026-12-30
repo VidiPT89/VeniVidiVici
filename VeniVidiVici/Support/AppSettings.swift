@@ -18,7 +18,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     }
 }
 
-enum AppAppearance: String, CaseIterable, Identifiable {
+enum AppAppearance: String, Identifiable {
     case system, light, dark
     var id: String { rawValue }
 }

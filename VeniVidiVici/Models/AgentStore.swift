@@ -43,6 +43,8 @@ final class AgentStore: ObservableObject {
     @Published private(set) var runs: [UUID: RunState] = [:]
     /// Agents that have just finished a reply and are celebrating.
     @Published private(set) var celebrating: Set<UUID> = []
+    /// True when the latest attempt to save agents or conversations failed, as with a full disk.
+    @Published private(set) var saveFailed = false
     /// Agents with a finished reply the user has not looked at yet.
     @Published private(set) var unread: Set<UUID> = [] {
         didSet {
@@ -54,20 +56,34 @@ final class AgentStore: ObservableObject {
     /// The agent whose conversation is on screen, so its replies do not count as unread.
     var visibleAgentID: UUID? {
         didSet {
-            if let visibleAgentID, unread.contains(visibleAgentID), current[visibleAgentID] == unreadConversation[visibleAgentID] {
+            if isLooking, let visibleAgentID, unread.contains(visibleAgentID), current[visibleAgentID] == unreadConversation[visibleAgentID] {
                 markRead(visibleAgentID)
             }
         }
     }
 
+    /// False while the app is in the background or its window is put away: nothing on it counts as seen.
+    var isLooking = true {
+        didSet {
+            guard isLooking, !oldValue else { return }
+            // Back in front: what is on screen has now been seen.
+            let visible = visibleAgentID
+            visibleAgentID = visible
+            watch(watched)
+        }
+    }
+
     /// Conversations shown side by side at the round table, whose replies are read as they arrive.
     private(set) var watched: Set<UUID> = []
+    /// The conversations of the round table's latest question, on screen or not.
+    var roundConversations: Set<UUID> = []
     /// Called when an agent answers in a conversation that is not on screen.
     var onReplyOffScreen: ((_ agentID: UUID, _ conversationID: UUID) -> Void)?
 
     /// Says which conversations the round table is showing. Their replies stop counting as unread.
     func watch(_ conversations: Set<UUID>) {
         watched = conversations
+        guard isLooking else { return }
         for (agentID, conversationID) in unreadConversation where showsAtTable(conversationID, agentID: agentID) {
             markRead(agentID)
         }
@@ -317,6 +333,8 @@ final class AgentStore: ObservableObject {
             }
         }
         threads[agentID]?.removeAll { $0.id == conversationID }
+        // An unread mark about a conversation that is gone could never be cleared.
+        if unreadConversation[agentID] == conversationID { markRead(agentID) }
         if current[agentID] == conversationID {
             current[agentID] = history(for: agentID).first?.id
         }
@@ -450,9 +468,11 @@ final class AgentStore: ObservableObject {
     }
 
     /// True when the last question of the open conversation can be put in other words.
-    /// Not at the round table, where every seat answers the same question.
+    /// Not the question of the round table, which every seat answers and the comparison quotes.
     func canEditQuestion(_ agentID: UUID) -> Bool {
-        canAskAgain(agentID) && !watched.contains(conversation(for: agentID).id)
+        guard canAskAgain(agentID) else { return false }
+        let open = conversation(for: agentID)
+        return !roundConversations.contains(open.id) || open.messages.filter { $0.role == .user }.count > 1
     }
 
     /// True when the last question of the open conversation can be asked again:
@@ -575,6 +595,7 @@ final class AgentStore: ObservableObject {
         }
         let request = EngineRequest(agent: agent, userText: text, history: history, sessionID: session, config: config, question: question, images: pictures)
         var received = false
+        var failed = false
         var read: [String] = []
         var written: [String] = []
         var kept: [String: String] = [:]
@@ -600,6 +621,9 @@ final class AgentStore: ObservableObject {
                        !read.contains(path) {
                         read.append(path)
                     }
+                case .refused(let detail):
+                    // A note it could not open is not something the answer came from.
+                    if let path = BrainVault.relativePath(detail, vaultPath: config.vaultPath) { read.removeAll { $0 == path } }
                 case .willWrite:
                     break
                 case .kept(let path, let copy):
@@ -620,6 +644,7 @@ final class AgentStore: ObservableObject {
             }
         } catch {
             if Task.isCancelled { return }
+            failed = true
             if session != nil, !received, mayRetry, (error as? EngineError)?.isLostSession == true {
                 // The saved session could not be continued: start a new one with the history.
                 update(conversationID, agentID: id) { $0.sessionID = nil }
@@ -636,10 +661,24 @@ final class AgentStore: ObservableObject {
         }
 
         if Task.isCancelled { return }
-        if received {
+        if !received, !written.isEmpty || !kept.isEmpty {
+            // Notes were changed and nothing was said: the reply stays, so what changed shows and can be put back.
+            update(conversationID, agentID: id) { conversation in
+                if let index = conversation.messages.lastIndex(where: { $0.id == replyID }), conversation.messages[index].text.isEmpty {
+                    conversation.messages[index].text = "…"
+                }
+            }
+            replaced[replyID] = nil
+        } else if received {
             replaced[replyID] = nil
         } else {
             restoreReplaced(replyID, conversationID: conversationID, agentID: id)
+            if !failed {
+                // The engine ended well and said nothing: better told than left wondering.
+                update(conversationID, agentID: id) {
+                    $0.messages.append(ChatMessage(role: .error, text: EngineError.unfinished.text(config.language)))
+                }
+            }
         }
 
         // Only files that really exist count as written: a refused edit leaves nothing behind.
@@ -666,7 +705,7 @@ final class AgentStore: ObservableObject {
         dropEmptyReply(id, conversationID: conversationID)
         persistThreads(id)
         if received { celebrate(id) }
-        let onScreen = (visibleAgentID == id && current[id] == conversationID) || showsAtTable(conversationID, agentID: id)
+        let onScreen = isLooking && ((visibleAgentID == id && current[id] == conversationID) || showsAtTable(conversationID, agentID: id))
         if !onScreen {
             unread.insert(id)
             unreadConversation[id] = conversationID
@@ -778,9 +817,11 @@ final class AgentStore: ObservableObject {
 
     private func persistAgents() {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        if let data = try? encoder().encode(agents) {
-            try? data.write(to: agentsURL, options: .atomic)
-        }
+        noteSaved((try? encoder().encode(agents).write(to: agentsURL, options: .atomic)) != nil)
+    }
+
+    private func noteSaved(_ saved: Bool) {
+        if saveFailed == saved { saveFailed = !saved }
     }
 
     private func persistThreads(_ id: UUID) {
@@ -791,8 +832,6 @@ final class AgentStore: ObservableObject {
         )
         let url = threadsURL(id)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? encoder().encode(file) {
-            try? data.write(to: url, options: .atomic)
-        }
+        noteSaved((try? encoder().encode(file).write(to: url, options: .atomic)) != nil)
     }
 }

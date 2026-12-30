@@ -43,12 +43,6 @@ enum BrainVault {
         return words.filter { $0.count >= 4 && !stopWords.contains($0) && seen.insert($0).inserted }
     }
 
-    struct Candidate: Equatable {
-        let excerpt: Excerpt
-        /// How often the question's words appear in the note and its name.
-        let score: Int
-    }
-
     /// Every note in the vault, or in the focus folders, without reading any of them.
     static func notes(vaultPath: String, folders: [String]) -> [BrainIndex.Note] {
         let root = URL(fileURLWithPath: vaultPath)
@@ -80,12 +74,12 @@ enum BrainVault {
     }
 
     /// The notes that share words with the question, best first.
-    static func candidates(query: String, vaultPath: String, folders: [String], limit: Int) -> [Candidate] {
+    static func excerpts(query: String, vaultPath: String, folders: [String], limit: Int) -> [Excerpt] {
         let terms = keywords(in: query)
         return scored(terms: terms, vaultPath: vaultPath, folders: folders)
             .sorted { $0.score == $1.score ? $0.path < $1.path : $0.score > $1.score }
             .prefix(limit)
-            .map { Candidate(excerpt: Excerpt(path: $0.path, text: passage(from: $0.text, terms: terms)), score: $0.score) }
+            .map { Excerpt(path: $0.path, text: passage(from: $0.text, terms: terms)) }
     }
 
     /// How often the question's words appear in each note that has any of them.
@@ -129,35 +123,6 @@ enum BrainVault {
             }
         }
         return scored
-    }
-
-    /// Orders candidates by how close their meaning is to the question, with the shared words as a tiebreaker.
-    /// `vectors` holds the question first, then one vector per candidate.
-    static func rerank(_ candidates: [Candidate], vectors: [[Double]], limit: Int) -> [Excerpt] {
-        guard vectors.count == candidates.count + 1, let question = vectors.first else {
-            return Array(candidates.prefix(limit).map(\.excerpt))
-        }
-        let best = Double(candidates.map(\.score).max() ?? 1)
-        let ranked = candidates.enumerated().map { index, candidate -> (Double, Int) in
-            let meaning = cosine(question, vectors[index + 1])
-            return (meaning + 0.08 * Double(candidate.score) / max(best, 1), index)
-        }
-        return ranked
-            .sorted { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 > $1.0 }
-            .prefix(limit)
-            .map { candidates[$0.1].excerpt }
-    }
-
-    static func cosine(_ left: [Double], _ right: [Double]) -> Double {
-        guard left.count == right.count, !left.isEmpty else { return 0 }
-        var dot = 0.0, leftLength = 0.0, rightLength = 0.0
-        for index in left.indices {
-            dot += left[index] * right[index]
-            leftLength += left[index] * left[index]
-            rightLength += right[index] * right[index]
-        }
-        guard leftLength > 0, rightLength > 0 else { return 0 }
-        return dot / (leftLength.squareRoot() * rightLength.squareRoot())
     }
 
     static func passage(from text: String, terms: [String], length: Int = 1100) -> String {
@@ -214,7 +179,7 @@ enum BrainVault {
         tags: [inbox]
         date: \(day)
         source: VeniVidiVici
-        agent: \(agentName)
+        agent: "\(agentName.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))"
         ---
 
         # \(title)
@@ -264,9 +229,13 @@ enum BrainVault {
         guard let vaultPath, !path.isEmpty else { return nil }
         // A path that climbs with ".." could end anywhere, whatever it starts with.
         guard !path.split(separator: "/").contains("..") else { return nil }
-        guard path.hasPrefix("/") else { return path }
+        // "./" says nothing about where a note is.
+        var path = path.replacingOccurrences(of: "/./", with: "/")
+        while path.hasPrefix("./") { path.removeFirst(2) }
+        guard path.hasPrefix("/") else { return path.isEmpty ? nil : path }
         let roots = [vaultPath, URL(fileURLWithPath: vaultPath).resolvingSymlinksInPath().path]
-        for root in roots where path.hasPrefix(root + "/") {
+        // The disk does not tell capitals apart, and neither does an engine quoting a path.
+        for root in roots where path.lowercased().hasPrefix(root.lowercased() + "/") {
             return String(path.dropFirst(root.count + 1))
         }
         return nil

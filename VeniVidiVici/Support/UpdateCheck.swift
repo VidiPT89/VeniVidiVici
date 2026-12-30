@@ -3,6 +3,7 @@ import Foundation
 /// Asks GitHub, only when the owner presses the button, whether a newer version was published.
 enum UpdateCheck {
     static let page = URL(string: "https://github.com/VidiPT89/VeniVidiVici/releases/latest")!
+    static let project = URL(string: "https://github.com/VidiPT89/VeniVidiVici")!
     private static let latest = URL(string: "https://api.github.com/repos/VidiPT89/VeniVidiVici/releases/latest")!
 
     enum Outcome: Equatable {

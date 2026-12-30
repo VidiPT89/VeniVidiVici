@@ -69,7 +69,7 @@ struct SettingsView: View {
                             .toggleStyle(.switch)
                             .font(Theme.body(13, weight: .semibold))
                             .foregroundStyle(Theme.text)
-                            Toggle(settings.t("Notify me when an agent answers in the background", "Avisar-me quando um agent responde em segundo plano"), isOn: Binding(
+                            Toggle(settings.t("Notify me when an agent answers in the background", "Avisar-me quando um agent responder em segundo plano"), isOn: Binding(
                                 get: { settings.notifications },
                                 set: { settings.setNotifications($0) }
                             ))
@@ -194,7 +194,13 @@ struct SettingsView: View {
                                 case .offline:
                                     status(ok: false, okText: "", badText: settings.t("Not answering. Start Ollama to use local models.", "Sem resposta. Inicia o Ollama para usar modelos locais."))
                                 case .online(let count):
-                                    status(ok: true, okText: settings.t("Running, \(count) models available.", "A correr, \(count) modelos disponíveis."), badText: "")
+                                    status(
+                                        ok: count > 0,
+                                        okText: count == 1
+                                            ? settings.t("Running, 1 model available.", "A correr, 1 modelo disponível.")
+                                            : settings.t("Running, \(count) models available.", "A correr, \(count) modelos disponíveis."),
+                                        badText: settings.t("Running, but with no model. Pull one to use local models.", "A correr, mas sem modelos. Instala um para usar modelos locais.")
+                                    )
                                 }
                             }
                         }
@@ -207,7 +213,7 @@ struct SettingsView: View {
                                 Text("VeniVidiVici \(version)")
                                     .font(Theme.body(13.5, weight: .bold))
                                     .foregroundStyle(Theme.text)
-                                Text("Developed by \(Credits.developer)")
+                                Text(settings.t("Developed by \(Credits.developer)", "Desenvolvido por \(Credits.developer)"))
                                     .font(Theme.body(13))
                                     .foregroundStyle(Theme.muted)
                                 HStack(spacing: 18) {

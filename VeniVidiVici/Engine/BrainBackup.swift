@@ -16,7 +16,7 @@ enum BrainBackup {
     /// Returns the vault-relative path and where the copy is.
     static func keep(_ path: String, vaultPath: String?, in runFolder: URL) -> (path: String, copy: String)? {
         guard let vaultPath, let relative = BrainVault.relativePath(path, vaultPath: vaultPath) else { return nil }
-        // Hidden files and folders are off limits to agents: the engine refuses them, so nothing is copied.
+        // Hidden files and folders are off limits to agents: the engine is told to refuse them, so nothing is copied.
         guard !relative.split(separator: "/").contains(where: { $0.hasPrefix(".") }) else { return nil }
         // A note that is a link is copied as the file it points to, as long as that is still in the vault.
         guard let original = resolved(relative, vaultPath: vaultPath) else { return nil }

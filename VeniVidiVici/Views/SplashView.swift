@@ -62,7 +62,7 @@ struct SplashView: View {
                 .accessibilityElement()
                 .accessibilityLabel("VeniVidiVici")
 
-                Text(settings.t("Your squad of specialised agents", "O teu esquadrão de agentes especializados"))
+                Text(settings.t("Your squad of specialised agents", "O teu esquadrão de agents especializados"))
                     .font(Theme.body(17, weight: .semibold))
                     .foregroundStyle(Theme.muted)
                     .padding(.top, pixel * 2.6)
@@ -84,7 +84,7 @@ struct SplashView: View {
 
     private var credits: some View {
         VStack(spacing: 9) {
-            Text("Developed by \(Credits.developer)")
+            Text(settings.t("Developed by \(Credits.developer)", "Desenvolvido por \(Credits.developer)"))
                 .font(Theme.body(13.5, weight: .semibold))
                 .foregroundStyle(Theme.text)
             HStack(spacing: 18) {

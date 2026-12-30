@@ -95,7 +95,7 @@ enum OllamaEngine {
            ) {
             return found
         }
-        return await excerptsByWords(for: request, vaultPath: vaultPath)
+        return excerptsByWords(for: request, vaultPath: vaultPath)
     }
 
     /// The notes closest in meaning to the question, out of every note the agent may read.
@@ -133,27 +133,9 @@ enum OllamaEngine {
         }
     }
 
-    /// The notes that share words with the question, ordered by meaning when an embedding model answers.
-    static func excerptsByWords(for request: EngineRequest, vaultPath: String) async -> [BrainVault.Excerpt] {
-        let address = request.config.ollamaURL
-        let question = request.question ?? request.userText
-        let candidates = BrainVault.candidates(
-            query: question,
-            vaultPath: vaultPath,
-            folders: request.agent.folders,
-            limit: 24
-        )
-        guard candidates.count > 5,
-              let model = await embeddingModel(at: address),
-              let vectors = await embed(
-                  [String(question.prefix(2000))] + candidates.map { String($0.excerpt.text.prefix(1500)) },
-                  model: model,
-                  at: address
-              )
-        else {
-            return Array(candidates.prefix(5).map(\.excerpt))
-        }
-        return BrainVault.rerank(candidates, vectors: vectors, limit: 5)
+    /// The notes that share most words with the question: what there is while the notes are not all known by meaning.
+    static func excerptsByWords(for request: EngineRequest, vaultPath: String) -> [BrainVault.Excerpt] {
+        BrainVault.excerpts(query: request.question ?? request.userText, vaultPath: vaultPath, folders: request.agent.folders, limit: 5)
     }
 
     static func messages(for request: EngineRequest, excerpts: [BrainVault.Excerpt]) -> [[String: String]] {

@@ -54,8 +54,11 @@ struct RoundTableView: View {
         }
         .onAppear {
             focused = true
+            // Who was invited is remembered while a seat's conversation is open.
+            invited = navigation.invited.intersection(store.agents.map(\.id))
             watch()
         }
+        .onChange(of: invited) { navigation.invited = invited }
         .onChange(of: navigation.round) { watch() }
         .onDisappear { store.watch([]) }
         #if DEBUG
@@ -83,7 +86,9 @@ struct RoundTableView: View {
     /// Answers shown here are read as they arrive.
     private func watch() {
         let round = navigation.round
-        store.watch(Set((round?.seats ?? []).map(\.conversationID) + [round?.summary?.conversationID].compactMap { $0 }))
+        let conversations = Set((round?.seats ?? []).map(\.conversationID) + [round?.summary?.conversationID].compactMap { $0 })
+        store.roundConversations = conversations
+        store.watch(conversations)
     }
 
     private var invitations: some View {

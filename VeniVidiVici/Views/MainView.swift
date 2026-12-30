@@ -89,10 +89,7 @@ private struct Sidebar: View {
 
             SidebarRow(
                 isSelected: navigation.selectedAgentID == nil && !navigation.showingRoundTable,
-                action: {
-                    navigation.showingRoundTable = false
-                    navigation.selectedAgentID = nil
-                }
+                action: navigation.showSquad
             ) {
                 Image(systemName: "square.grid.2x2.fill")
                     .font(.system(size: 13, weight: .bold))
@@ -109,10 +106,7 @@ private struct Sidebar: View {
 
             SidebarRow(
                 isSelected: navigation.selectedAgentID == nil && navigation.showingRoundTable,
-                action: {
-                    navigation.showingRoundTable = true
-                    navigation.selectedAgentID = nil
-                }
+                action: navigation.showRoundTable
             ) {
                 Image(systemName: "bubble.left.and.bubble.right.fill")
                     .font(.system(size: 12, weight: .bold))
@@ -184,6 +178,15 @@ private struct Sidebar: View {
             }
 
             VStack(spacing: 10) {
+                if store.saveFailed {
+                    Label(
+                        settings.t("Could not save. Check the disk: what you do now may be lost.", "Não consegui gravar. Vê o disco: o que fizeres agora pode perder-se."),
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(Theme.body(11.5))
+                    .foregroundStyle(Theme.gold)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
                 Button {
                     navigation.startNewAgent()
                 } label: {

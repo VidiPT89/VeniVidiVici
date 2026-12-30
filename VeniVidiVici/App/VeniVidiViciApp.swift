@@ -21,8 +21,19 @@ final class AppModel {
             MainActor.assumeIsolated {
                 self?.settings.refreshVault()
                 self?.settings.refreshLoginItem()
+                self?.refreshLooking()
             }
         })
+        // In the background or with the window put away, an answer is one nobody saw: it is marked and announced.
+        let away: [NSNotification.Name] = [
+            NSApplication.didResignActiveNotification, NSApplication.didHideNotification, NSApplication.didUnhideNotification,
+            NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
+        ]
+        for name in away {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshLooking() }
+            })
+        }
         observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
             let closed = (note.object as? NSWindow).map(ObjectIdentifier.init)
             MainActor.assumeIsolated {
@@ -63,12 +74,20 @@ final class AppModel {
         }
     }
 
+    /// Tells the store whether anyone can be looking at the window.
+    private func refreshLooking() {
+        store.isLooking = NSApp.isActive && !NSApp.isHidden
+            && NSApp.windows.contains { AppModel.isMain($0) && $0.isVisible && !$0.isMiniaturized }
+    }
+
     private static func isMain(_ window: NSWindow) -> Bool {
         window.identifier?.rawValue.hasPrefix(MenuBarSquad.windowID) == true
     }
 
     /// Brings the app to the front, opening a window when there is none.
     func showWindow(activating: Bool = true) {
+        // A hidden app's window says it is not visible: without this a second one would open.
+        if NSApp.isHidden { NSApp.unhide(nil) }
         if activating { NSApp.activate(ignoringOtherApps: true) }
         if let window = NSApp.windows.first(where: { AppModel.isMain($0) && ($0.isVisible || $0.isMiniaturized) }) {
             if window.isMiniaturized { window.deminiaturize(nil) }
@@ -153,9 +172,13 @@ struct VeniVidiViciApp: App {
         .defaultSize(width: 1200, height: 780)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button(settings.t("New Agent", "Novo Agent")) { navigation.startNewAgent() }
-                    .keyboardShortcut("n")
-                    .disabled(navigation.showingSplash || navigation.editing != nil || navigation.showingSettings)
+                Button(settings.t("New Agent", "Novo Agent")) {
+                    // With the window closed there would be nowhere to show it.
+                    AppModel.shared.showWindow()
+                    navigation.startNewAgent()
+                }
+                .keyboardShortcut("n")
+                .disabled(navigation.showingSplash || navigation.hasSheet)
             }
             CommandGroup(after: .newItem) {
                 Button(settings.t("New Conversation", "Nova Conversa")) {
@@ -165,21 +188,18 @@ struct VeniVidiViciApp: App {
                 .disabled(navigation.showingSplash || navigation.selectedAgentID == nil)
             }
             CommandMenu(settings.t("Squad", "Esquadrão")) {
-                Button(settings.t("The Squad", "O Esquadrão")) {
-                    navigation.showingRoundTable = false
-                    navigation.selectedAgentID = nil
+                Button(settings.t("The Squad", "O Esquadrão")) { navigation.showSquad() }
+                    .keyboardShortcut("0")
+                    .disabled(navigation.showingSplash)
+                Button(settings.t("Round Table", "Mesa Redonda")) { navigation.showRoundTable() }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .disabled(navigation.showingSplash)
+                Button(settings.t("Search Conversations…", "Procurar nas Conversas…")) {
+                    AppModel.shared.showWindow()
+                    navigation.showingSearch = true
                 }
-                .keyboardShortcut("0")
-                .disabled(navigation.showingSplash)
-                Button(settings.t("Round Table", "Mesa Redonda")) {
-                    navigation.showingRoundTable = true
-                    navigation.selectedAgentID = nil
-                }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(navigation.showingSplash)
-                Button(settings.t("Search Conversations…", "Procurar nas Conversas…")) { navigation.showingSearch = true }
-                    .keyboardShortcut("f")
-                    .disabled(navigation.showingSplash || navigation.editing != nil || navigation.showingSettings)
+                .keyboardShortcut("f")
+                .disabled(navigation.showingSplash || navigation.hasSheet)
                 Divider()
                 ForEach(Array(store.agents.prefix(9).enumerated()), id: \.element.id) { index, agent in
                     Button(agent.name) { navigation.selectedAgentID = agent.id }
@@ -188,9 +208,15 @@ struct VeniVidiViciApp: App {
                 }
             }
             CommandGroup(replacing: .appSettings) {
-                Button(settings.t("Settings…", "Definições…")) { navigation.showingSettings = true }
-                    .keyboardShortcut(",")
-                    .disabled(navigation.showingSplash)
+                Button(settings.t("Settings…", "Definições…")) {
+                    AppModel.shared.showWindow()
+                    navigation.showingSettings = true
+                }
+                .keyboardShortcut(",")
+                .disabled(navigation.showingSplash || navigation.hasSheet)
+            }
+            CommandGroup(replacing: .help) {
+                Link(settings.t("VeniVidiVici on GitHub", "VeniVidiVici no GitHub"), destination: UpdateCheck.project)
             }
         }
 
@@ -206,6 +232,7 @@ struct VeniVidiViciApp: App {
         } label: {
             // The number of agents with an answer waiting sits next to the icon.
             Image(systemName: "square.grid.2x2.fill")
+                .accessibilityLabel("VeniVidiVici")
             if !store.unread.isEmpty { Text("\(store.unread.count)") }
         }
     }
@@ -218,7 +245,6 @@ struct MenuBarSquad: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var store: AgentStore
     @EnvironmentObject private var navigation: Navigation
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         ForEach(store.agents) { agent in
@@ -238,12 +264,7 @@ struct MenuBarSquad: View {
 
     private func show(_ agentID: UUID?) {
         navigation.selectedAgentID = agentID
-        NSApp.activate(ignoringOtherApps: true)
-        if let window = NSApp.windows.first(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
-            window.makeKeyAndOrderFront(nil)
-        } else {
-            openWindow(id: Self.windowID)
-        }
+        AppModel.shared.showWindow()
     }
 }
 
@@ -297,6 +318,25 @@ final class Navigation: ObservableObject {
     @Published var showingSearch = false
     /// An answer on its way to another agent, until that agent's conversation opens.
     var handover: Handover?
+    /// What was being written to each agent when its conversation was left.
+    var drafts: [UUID: (text: String, attachments: [Attachment])] = [:]
+    /// Who is invited to the round table.
+    var invited: Set<UUID> = []
+
+    /// True while a sheet is open over the window, or asked for.
+    var hasSheet: Bool {
+        showingSettings || showingSearch || editing != nil
+    }
+
+    func showSquad() {
+        showingRoundTable = false
+        selectedAgentID = nil
+    }
+
+    func showRoundTable() {
+        showingRoundTable = true
+        selectedAgentID = nil
+    }
 
     func startNewAgent() {
         editing = Agent.blank()
@@ -347,8 +387,9 @@ struct RootView: View {
 #if DEBUG
 /// Opens the app straight on one screen, for checking the interface while developing:
 /// `-preview squad|editor|settings|chat|table|search`, optionally with `-previewAgent 2 -previewMessage "..."`,
-/// `-previewPopover history|writes` and `-previewBottom YES`,
-/// and `-dataFolder /path` to keep the real squad out of it.
+/// `-previewPopover history|writes|rename|edit`, `-previewBottom YES`, `-previewActions YES`, `-previewAttach /file`,
+/// `-previewHandover 1`, `-previewQuery "..."`, `-previewSeats 0,2`, `-previewSummary 1`, `-previewRestore YES`,
+/// `-previewNoEngines YES`, `-previewReopen YES`, and `-dataFolder /path` to keep the real squad out of it.
 @MainActor
 enum Preview {
     static func apply(navigation: Navigation, store: AgentStore, settings: AppSettings) {

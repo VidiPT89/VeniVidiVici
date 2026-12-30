@@ -179,11 +179,13 @@ struct AgentEditorView: View {
                         .foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
 
+                    // Folders chosen earlier that are gone from the vault still show, so they can be let go.
+                    let gone = vaultFolders.isEmpty ? [] : agent.folders.filter { !vaultFolders.contains($0) }
                     if agent.brainAccess != .none, !vaultFolders.isEmpty {
                         SectionLabel(text: settings.t("Focus folders (none selected = whole brain)", "Pastas de foco (nenhuma escolhida = cérebro todo)"))
                             .padding(.top, 4)
                         FlowLayout(spacing: 6) {
-                            ForEach(vaultFolders, id: \.self) { folder in
+                            ForEach(vaultFolders + gone, id: \.self) { folder in
                                 let selected = agent.folders.contains(folder)
                                 Button {
                                     if selected {
@@ -193,6 +195,7 @@ struct AgentEditorView: View {
                                     }
                                 } label: {
                                     Text(folder + "/")
+                                        .strikethrough(gone.contains(folder))
                                         .font(Theme.label(11))
                                         .foregroundStyle(selected ? Theme.onAccent : Theme.text)
                                         .padding(.horizontal, 9)
@@ -207,6 +210,7 @@ struct AgentEditorView: View {
                                         )
                                 }
                                 .buttonStyle(.plain)
+                                .help(gone.contains(folder) ? settings.t("This folder is no longer in your brain. Click to let it go.", "Esta pasta já não está no teu cérebro. Clica para a largar.") : "")
                             }
                         }
                         .animation(.easeOut(duration: 0.12), value: agent.folders)
