@@ -127,9 +127,9 @@ enum OllamaEngine {
             limit: 5
         )
         let places = Dictionary(notes.map { ($0.path, $0.url) }, uniquingKeysWith: { first, _ in first })
-        return ranked.compactMap { path in
-            guard let url = places[path], let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-            return BrainVault.Excerpt(path: path, text: BrainVault.passage(from: text, terms: terms))
+        return ranked.compactMap { pick in
+            guard let url = places[pick.path], let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+            return BrainVault.Excerpt(path: pick.path, text: BrainIndex.passage(from: text, part: pick.part, terms: terms))
         }
     }
 
@@ -191,7 +191,7 @@ enum OllamaEngine {
                         continuation.yield(.tool(name: "Search", detail: ""))
                         excerpts = await OllamaEngine.excerpts(for: request, vaultPath: vault) { done, total in
                             // Only the first time, or after many notes changed, is there something to wait for.
-                            if total > BrainIndex.batch { continuation.yield(.tool(name: "Index", detail: "\(done)/\(total)")) }
+                            if total > BrainIndex.notesPerBatch { continuation.yield(.tool(name: "Index", detail: "\(done)/\(total)")) }
                         }
                         try Task.checkCancellation()
                         continuation.yield(.tool(name: "Search", detail: ""))

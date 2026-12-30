@@ -29,7 +29,7 @@
 - ✅ Live answers with Markdown, tables included, and a status line that shows the note the agent is reading or writing
 - ✅ Several conversations per agent, with a searchable history that can be copied as Markdown
 - ✅ Search (`⌘F`) across the conversations of every agent
-- ✅ **Ask again** replaces the last answer with a new one, and **Pass to…** hands an answer to another agent
+- ✅ **Ask again** replaces the last answer with a new one, **Edit question** lets you put the last question in other words, and **Pass to…** hands an answer to another agent
 - ✅ Round table: ask several agents the same question at once, read their answers side by side and have one agent compare them
 - ✅ Every answer lists the notes it read and the notes it wrote; one click opens them in Obsidian
 - ✅ A per-agent record of everything it wrote in the vault
@@ -39,7 +39,7 @@
 - ✅ Routines: an agent can do one thing by itself at a set time, every day or on the weekdays you choose, while the app is running, even with the window closed
 - ✅ The squad in the menu bar: who is working, who has an answer waiting, and one click to open any agent
 - ✅ Optional opening at login, notifications when an agent answers in the background, and a shortcut (`⌃⌥⌘V`) to bring the app to the front from anywhere
-- ✅ Ollama agents find notes by meaning across the whole vault when an embedding model such as `nomic-embed-text` is installed, even when the note shares no word with the question
+- ✅ Ollama agents find notes by meaning across the whole vault when an embedding model such as `nomic-embed-text` is installed, even when the note shares no word with the question, and receive the passage of a long note that answers it
 - ✅ Duplicate, export and import agents as files
 - ✅ **Save to brain** files any answer in the vault's `inbox/`, never replacing an existing note
 - ✅ Agents cannot run commands, browse the web, leave the vault, or touch its hidden folders, scripts and rules
@@ -100,7 +100,7 @@ For development, run `xcodegen generate` and open `VeniVidiVici.xcodeproj`.
 7. In the agent editor, turn on **Routine** to have the agent run one instruction by itself, every day or only on the weekdays you choose. It runs in a conversation of its own, at that time or as soon as the app is opened later that day. Closing the window does not stop routines; quitting the app does. If the Second Brain folder is not there, as with an unplugged disk, routines that use the notes wait for it. In Settings, the menu bar icon can be turned off and the app can be set to open at login, so routines do not depend on you opening it. Settings also has notifications for answers that arrive while the app is not in front (clicking one opens that conversation) and the `⌃⌥⌘V` shortcut; both are off until you turn them on.
 8. **Round table** (`⇧⌘R`) asks the agents you choose the same question. Each one answers in a conversation of its own, which **Open** continues. Busy agents sit that question out. Once two or more have answered, **Compare the answers with…** asks an agent of your choice where they agree, where they differ and what it recommends.
 9. `⌘1` to `⌘9` jump to an agent and `⌘0` returns to the squad. Right-click a conversation in **History** to rename it or copy it as Markdown. **Search** (`⌘F`) looks in what you asked and in what the agents answered, across the whole squad.
-10. Under the last answer, **Ask again** replaces it with a new one (not offered when the answer wrote a note). **Pass to…** opens a new conversation with another agent, with the answer attached, so you can say what to do with it.
+10. Under the last answer, **Ask again** replaces it with a new one, and **Edit question** puts your last question back in the message field, to change it and ask again; what was attached to it stays. Neither is offered when the answer wrote a note, and a question asked at the round table cannot be edited. **Pass to…** opens a new conversation with another agent, with the answer attached, so you can say what to do with it.
 11. **Check for updates**, in Settings, asks GitHub whether a newer version was published. It only runs when you press it.
 
 The first time an agent reads a vault that lives on the Desktop or in Documents, macOS asks whether VeniVidiVici may access that folder.
@@ -110,12 +110,12 @@ The first time an agent reads a vault that lives on the Desktop or in Documents,
 | Access | Claude Code | Ollama |
 |---|---|---|
 | No access | Answers from its instructions only | Answers from its instructions only |
-| Read only | Searches and reads notes on its own | The app hands over the five notes closest to each question: by meaning when an embedding model is installed, by shared words otherwise |
+| Read only | Searches and reads notes on its own | The app hands over a passage of each of the five notes closest to the question: by meaning when an embedding model is installed, by shared words otherwise |
 | Read and write | Also creates and updates notes, following the vault's own rules | Reads as above; **Save to brain** files an answer in `inbox/` |
 
 When the vault has a `CLAUDE.md` or `AGENTS.md` at its root, agents with access receive it as the rules to follow.
 
-With an embedding model installed in Ollama (`ollama pull nomic-embed-text`), the first question to an Ollama agent starts reading every note once, to learn what each is about; the conversation shows how far it has gone. The reading goes on in the background, even if you stop the answer, and its progress is saved as it goes. A question waits up to 25 seconds for it and otherwise is answered from shared words meanwhile. After that only new and changed notes are read. Vaults above 5,000 notes keep to shared words. How well meaning is matched depends on the embedding model and on the language of the notes.
+With an embedding model installed in Ollama (`ollama pull nomic-embed-text`), the first question to an Ollama agent starts reading every note once, to learn what each is about; the conversation shows how far it has gone. The reading goes on in the background, even if you stop the answer, and its progress is saved as it goes. A question waits up to 25 seconds for it and otherwise is answered from shared words meanwhile. After that only new and changed notes are read. Long notes are read in parts, up to ten of about 1,200 characters each, so the agent gets the part that answers and not just how the note begins. Vaults above 5,000 notes keep to shared words. How well meaning is matched depends on the embedding model and on the language of the notes.
 
 ### Safety
 
@@ -130,7 +130,7 @@ With an embedding model installed in Ollama (`ollama pull nomic-embed-text`), th
 
 ### Where data is kept
 
-Agents and conversations are stored in `~/Library/Application Support/VeniVidiVici/`. Pictures attached to messages are in its `pictures` folder and leave with their conversation. What Ollama agents learned about the notes is in its `index` folder, as numbers only, and can be deleted at any time. Copies of changed notes are in its `backups` folder and are cleared after 30 days.
+Agents and conversations are stored in `~/Library/Application Support/VeniVidiVici/`. Pictures attached to messages are in its `pictures` folder and leave with their conversation. What Ollama agents learned about the notes is in its `index` folder, as numbers only; it can be deleted at any time, and the app removes by itself what was not used for 60 days. Copies of changed notes are in its `backups` folder and are cleared after 30 days.
 
 ## 🧪 Testing
 

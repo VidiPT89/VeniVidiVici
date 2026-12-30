@@ -18,6 +18,10 @@ struct ChatView: View {
     @State private var pasteMonitor: Any?
     @State private var renaming: Conversation?
     @State private var newTitle = ""
+    /// The last question is in the message field, being put in other words.
+    @State private var editing = false
+    /// What was in the message field before the question took its place.
+    @State private var setAside: (draft: String, attachments: [Attachment])?
     @FocusState private var composerFocused: Bool
 
     private var conversation: Conversation { store.conversation(for: agent.id) }
@@ -69,6 +73,21 @@ struct ChatView: View {
             }
             Button(settings.t("Cancel", "Cancelar"), role: .cancel) {}
         }
+        .onChange(of: store.conversation(for: agent.id).id) {
+            // The question being edited belongs to the conversation that was left.
+            if editing {
+                editing = false
+                draft = ""
+                setAside = nil
+            }
+        }
+        .onChange(of: store.canEditQuestion(agent.id)) { _, can in
+            // The question was asked again some other way, or its answer wrote a note: what is typed next is a new message.
+            if !can, editing {
+                editing = false
+                setAside = nil
+            }
+        }
         .onAppear {
             composerFocused = true
             takeHandover()
@@ -85,6 +104,12 @@ struct ChatView: View {
             try? await Task.sleep(for: .seconds(0.7))
             showingHistory = popover == "history"
             showingWrites = popover == "writes"
+            if popover == "rename" {
+                let open = store.conversation(for: agent.id)
+                newTitle = open.title
+                renaming = open
+            }
+            if popover == "edit" { editQuestion() }
         }
         .task {
             // `-previewHandover 1` passes the last answer on to that agent, as the button under it does.
@@ -224,7 +249,7 @@ struct ChatView: View {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     // The reply being prepared has no text yet: the thinking row stands in for it.
                     ForEach(messages.filter { $0.role != .agent || !$0.text.isEmpty }) { message in
-                        MessageRow(message: message, agent: agent, isLast: message.id == messages.last?.id)
+                        MessageRow(message: message, agent: agent, isLast: message.id == messages.last?.id, edit: editQuestion)
                             .transition(.asymmetric(
                                 insertion: .move(edge: .bottom).combined(with: .opacity),
                                 removal: .opacity
@@ -267,6 +292,18 @@ struct ChatView: View {
                 .font(Theme.body(12))
                 .foregroundStyle(Theme.mint)
             }
+            if rewording {
+                HStack(spacing: 8) {
+                    Label(
+                        settings.t("Editing your last question. Its answer will be replaced; what was attached stays.", "A editar a tua última pergunta. A resposta vai ser trocada; os anexos mantêm-se."),
+                        systemImage: "pencil"
+                    )
+                    .font(Theme.body(12))
+                    .foregroundStyle(Theme.gold)
+                    Button(settings.t("Cancel", "Cancelar"), action: stopEditing)
+                    .buttonStyle(MiniButtonStyle())
+                }
+            }
             if !attachments.isEmpty || attachmentProblem {
                 FlowLayout(spacing: 6) {
                     ForEach(attachments) { file in
@@ -293,6 +330,8 @@ struct ChatView: View {
                 .help(settings.t("Attach notes, PDFs or pictures. A copied screenshot can be pasted.", "Anexar notas, PDF ou imagens. Uma captura de ecrã copiada pode ser colada."))
                 .accessibilityLabel(settings.t("Attach files", "Anexar ficheiros"))
                 .padding(.bottom, 3)
+                // What was attached to the question stays with it.
+                .disabled(rewording)
 
                 TextField(
                     settings.t("Message \(agent.name)…", "Mensagem para \(agent.name)…"),
@@ -344,10 +383,40 @@ struct ChatView: View {
         guard canSend else { return }
         let text = draft
         let files = attachments
+        if rewording {
+            // Kept in the field when it could not be asked, as when a picture of the question is gone.
+            if store.retry(agent.id, config: settings.engineConfig, asking: text) { stopEditing() }
+            return
+        }
         draft = ""
         attachments = []
         attachmentProblem = false
+        editing = false
         store.send(text, attachments: files, to: agent.id, config: settings.engineConfig)
+    }
+
+    /// True while the last question is being put in other words and can still be asked again.
+    private var rewording: Bool {
+        editing && store.canEditQuestion(agent.id)
+    }
+
+    /// Leaves the question as it was and gives back what was being written before.
+    private func stopEditing() {
+        editing = false
+        draft = setAside?.draft ?? ""
+        attachments = setAside?.attachments ?? []
+        setAside = nil
+    }
+
+    /// Puts the last question back in the message field, to be changed and asked again.
+    private func editQuestion() {
+        guard store.canEditQuestion(agent.id), let question = messages.last(where: { $0.role == .user }) else { return }
+        if !editing { setAside = (draft, attachments) }
+        attachments = []
+        attachmentProblem = false
+        draft = question.text
+        editing = true
+        composerFocused = true
     }
 
     private func chooseFiles() {
@@ -373,6 +442,7 @@ struct ChatView: View {
     }
 
     private func add(_ loaded: [Attachment], outOf wanted: Int) {
+        guard !rewording else { return }
         let room = max(0, Attachment.maximumCount - attachments.count)
         if loaded.count < wanted || loaded.count > room { attachmentProblem = true }
         attachments += loaded.prefix(room)
@@ -721,6 +791,7 @@ private struct MessageRow: View {
     let message: ChatMessage
     let agent: Agent
     let isLast: Bool
+    let edit: () -> Void
 
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var store: AgentStore
@@ -856,6 +927,13 @@ private struct MessageRow: View {
                 }
                 .buttonStyle(MiniButtonStyle())
                 .help(settings.t("Replaces this answer with a new one.", "Troca esta resposta por uma nova."))
+            }
+            if isLast, store.canEditQuestion(agent.id) {
+                Button(action: edit) {
+                    Label(settings.t("Edit question", "Editar pergunta"), systemImage: "pencil")
+                }
+                .buttonStyle(MiniButtonStyle())
+                .help(settings.t("Change your last question and ask it again.", "Muda a tua última pergunta e volta a perguntar."))
             }
 
             let others = store.agents.filter { $0.id != agent.id }

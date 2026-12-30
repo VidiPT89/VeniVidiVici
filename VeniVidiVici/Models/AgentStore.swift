@@ -83,7 +83,7 @@ final class AgentStore: ObservableObject {
     private var unreadConversation: [UUID: UUID] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
     /// Answers being asked for again, by the reply meant to replace them, with the engine session they belonged to.
-    private var replaced: [UUID: (answers: [ChatMessage], session: String?)] = [:]
+    private var replaced: [UUID: (answers: [ChatMessage], session: String?, question: String?)] = [:]
     private let folder: URL
 
     nonisolated static var supportFolder: URL {
@@ -401,11 +401,19 @@ final class AgentStore: ObservableObject {
     }
 
     /// Asks the last question again, after a failed reply or to get another answer.
-    func retry(_ agentID: UUID, config: EngineConfig) {
-        guard canRetry(agentID), let agent = agent(agentID) else { return }
+    /// With `asking`, the question is put in other words first; what was attached to it stays.
+    /// Returns false when nothing was asked.
+    @discardableResult
+    func retry(_ agentID: UUID, config: EngineConfig, asking newText: String? = nil) -> Bool {
+        guard canRetry(agentID), let agent = agent(agentID) else { return false }
         var conversation = conversation(for: agentID)
-        guard let last = conversation.messages.lastIndex(where: { $0.role == .user }) else { return }
-        let question = conversation.messages[last]
+        guard let last = conversation.messages.lastIndex(where: { $0.role == .user }) else { return false }
+        let asked = conversation.messages[last].text
+        let reworded = newText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only a question that has its answer is put in other words: that answer is what comes back if the new one fails.
+        if newText != nil, reworded?.isEmpty != false || !canEditQuestion(agentID) { return false }
+        var question = conversation.messages[last]
+        if let reworded { question.text = reworded }
         let pictures = (question.images ?? []).compactMap { try? Data(contentsOf: pictureURL($0, agentID: agentID)) }
         guard pictures.count == (question.images ?? []).count else {
             // Asking without the picture would get an answer about nothing.
@@ -415,23 +423,36 @@ final class AgentStore: ObservableObject {
                 }
                 persistThreads(agentID)
             }
-            return
+            return false
         }
         let reply = ChatMessage(role: .agent, text: "")
         let answers = Array(conversation.messages[(last + 1)...]).filter { $0.role == .agent }
         if !answers.isEmpty {
             // Kept until the new answer starts arriving, so a failure does not cost the one there was.
-            replaced[reply.id] = (answers, conversation.sessionID)
+            replaced[reply.id] = (answers, conversation.sessionID, reworded == nil ? nil : asked)
             // The engine session remembers the answer being replaced: start a new one from what is kept.
             conversation.sessionID = nil
         }
         conversation.messages.removeSubrange((last + 1)...)
+        if let reworded, reworded != asked {
+            conversation.messages[last].text = reworded
+            // A conversation still named after its first question follows it.
+            let first = conversation.messages.firstIndex { $0.role == .user }
+            if last == first, conversation.title == Conversation.title(from: asked) { conversation.title = Conversation.title(from: reworded) }
+        }
         let history = Array(conversation.messages[..<last])
         conversation.messages.append(reply)
         conversation.updatedAt = Date()
         replace(conversation, agentID: agentID)
         persistThreads(agentID)
         start(agent: agent, text: question.fullText, question: question.text, images: pictures, history: history, conversationID: conversation.id, replyID: reply.id, config: config)
+        return true
+    }
+
+    /// True when the last question of the open conversation can be put in other words.
+    /// Not at the round table, where every seat answers the same question.
+    func canEditQuestion(_ agentID: UUID) -> Bool {
+        canAskAgain(agentID) && !watched.contains(conversation(for: agentID).id)
     }
 
     /// True when the last question of the open conversation can be asked again:
@@ -455,6 +476,13 @@ final class AgentStore: ObservableObject {
             conversation.messages.removeAll { $0.id == replyID }
             conversation.messages.insert(contentsOf: old.answers, at: min(last + 1, conversation.messages.count))
             conversation.sessionID = old.session
+            if let question = old.question {
+                let first = conversation.messages.firstIndex { $0.role == .user }
+                if last == first, conversation.title == Conversation.title(from: conversation.messages[last].text) {
+                    conversation.title = Conversation.title(from: question)
+                }
+                conversation.messages[last].text = question
+            }
         }
     }
 

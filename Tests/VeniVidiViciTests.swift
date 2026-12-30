@@ -1200,6 +1200,76 @@ final class AnsweringTests: XCTestCase {
         XCTAssertFalse(store.isRunning(id))
     }
 
+    func testEditingTheLastQuestionReplacesItAndItsAnswer() async throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        let agent = hired(store)
+        store.send("Olá", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        store.send("Qual é o plano?", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.messages(for: agent.id).map(\.text), ["Olá", "fresh", "Qual é o plano?", "resumed"])
+
+        // Nothing to ask is no question at all.
+        store.retry(agent.id, config: config, asking: "   ")
+        XCTAssertFalse(store.isRunning(agent.id))
+        store.retry(agent.id, config: config, asking: "  Qual é o plano de março?  ")
+        try await waitUntilIdle(store, agent.id)
+        // The session knew the old question: a new one starts from what is kept.
+        XCTAssertEqual(store.messages(for: agent.id).map(\.text), ["Olá", "fresh", "Qual é o plano de março?", "fresh"])
+        XCTAssertEqual(store.conversation(for: agent.id).title, "Olá")
+        XCTAssertEqual(AgentStore(folder: folder.appendingPathComponent("data")).messages(for: agent.id).map(\.text).suffix(2), ["Qual é o plano de março?", "fresh"])
+    }
+
+    func testAQuestionAtTheRoundTableOrWithoutAnAnswerCannotBeEdited() async throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        let agent = hired(store)
+        let conversation = try XCTUnwrap(store.send("Qual é o plano?", to: agent.id, config: config))
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertTrue(store.canEditQuestion(agent.id))
+        store.watch([conversation])
+        XCTAssertFalse(store.canEditQuestion(agent.id))
+        XCTAssertFalse(store.retry(agent.id, config: config, asking: "Outra pergunta"))
+        XCTAssertEqual(store.messages(for: agent.id).map(\.text), ["Qual é o plano?", "fresh"])
+        store.watch([])
+        XCTAssertTrue(store.canEditQuestion(agent.id))
+
+        // Stopped before anything arrives: the question and its answer are back as they were.
+        let slow = folder.appendingPathComponent("slow.sh")
+        try "#!/bin/sh\ncat > /dev/null\nsleep 5\n".write(to: slow, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: slow.path)
+        let waiting = EngineConfig(vaultPath: nil, claudePath: slow.path, ollamaURL: "http://localhost:1", language: .en)
+        XCTAssertTrue(store.retry(agent.id, config: waiting, asking: "Qual é o orçamento?"))
+        XCTAssertEqual(store.conversation(for: agent.id).title, "Qual é o orçamento?")
+        store.stop(agent.id)
+        XCTAssertEqual(store.messages(for: agent.id).map(\.text), ["Qual é o plano?", "fresh"])
+        XCTAssertEqual(store.conversation(for: agent.id).title, "Qual é o plano?")
+    }
+
+    func testAConversationNamedAfterItsQuestionFollowsTheEditedOne() async throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        let agent = hired(store)
+        store.send("Qual é o plano?", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.conversation(for: agent.id).title, "Qual é o plano?")
+        store.retry(agent.id, config: config, asking: "Qual é o orçamento?")
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.conversation(for: agent.id).title, "Qual é o orçamento?")
+    }
+
+    func testAnEditedQuestionThatGetsNoAnswerLeavesEverythingAsItWas() async throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        let agent = hired(store)
+        store.send("Qual é o plano?", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        let broken = EngineConfig(vaultPath: nil, claudePath: "/nonexistent/engine", ollamaURL: "http://localhost:1", language: .en)
+        store.retry(agent.id, config: broken, asking: "Qual é o orçamento?")
+        try await waitUntilIdle(store, agent.id)
+        let messages = store.messages(for: agent.id)
+        XCTAssertEqual(messages.prefix(2).map(\.text), ["Qual é o plano?", "fresh"])
+        XCTAssertEqual(messages.last?.role, .error)
+        XCTAssertEqual(store.conversation(for: agent.id).title, "Qual é o plano?")
+    }
+
     func testAskingAgainReplacesTheAnswerAndStartsANewSession() async throws {
         let store = AgentStore(folder: folder.appendingPathComponent("data"))
         let agent = hired(store)
@@ -1484,7 +1554,7 @@ final class BrainIndexTests: XCTestCase {
         try FileManager.default.removeItem(at: vault.appendingPathComponent("gato.md"))
         let gone = await ask("felino", with: embedder)
         XCTAssertEqual(gone?.contains("gato.md"), false)
-        let file = index.appendingPathComponent(BrainIndex.name(for: vault.path + "\nmodel") + ".plist")
+        let file = BrainIndex.file(for: vault.path + "\nmodel", in: index)
         XCTAssertNil(BrainIndex.load(file)["gato.md"])
         XCTAssertNotNil(BrainIndex.load(file)["projetos/bolo.md"])
     }
@@ -1502,13 +1572,106 @@ final class BrainIndexTests: XCTestCase {
         XCTAssertEqual(BrainIndex.cosine([1, 0], [0, 1]), 0, accuracy: 0.0001)
         XCTAssertEqual(BrainIndex.cosine([1, 0], [1]), 0)
 
-        let vectors: [String: [Float]] = ["a.md": [1, 0], "b.md": [1, 0], "c.md": [0, 1]]
+        let vectors: [String: [[Float]]] = ["a.md": [[1, 0]], "b.md": [[1, 0]], "c.md": [[0, 1]]]
+        func paths(_ wordScores: [String: Int], _ limit: Int) -> [String] {
+            BrainIndex.rank(question: [1, 0], vectors: vectors, wordScores: wordScores, limit: limit).map(\.path)
+        }
         // Same meaning: the note that shares words comes first, and meaning still beats words.
-        XCTAssertEqual(BrainIndex.rank(question: [1, 0], vectors: vectors, wordScores: ["b.md": 3], limit: 5), ["b.md", "a.md", "c.md"])
-        XCTAssertEqual(BrainIndex.rank(question: [1, 0], vectors: vectors, wordScores: ["c.md": 3], limit: 5), ["a.md", "b.md", "c.md"])
-        XCTAssertEqual(BrainIndex.rank(question: [1, 0], vectors: vectors, wordScores: [:], limit: 1), ["a.md"])
-        // The note with most of the question's words always has a place, even when its beginning is about something else.
-        XCTAssertEqual(BrainIndex.rank(question: [1, 0], vectors: vectors, wordScores: ["c.md": 3], limit: 2), ["a.md", "c.md"])
+        XCTAssertEqual(paths(["b.md": 3], 5), ["b.md", "a.md", "c.md"])
+        XCTAssertEqual(paths(["c.md": 3], 5), ["a.md", "b.md", "c.md"])
+        XCTAssertEqual(paths([:], 1), ["a.md"])
+        // The note with most of the question's words always has a place, for the passage around those words.
+        XCTAssertEqual(
+            BrainIndex.rank(question: [1, 0], vectors: vectors, wordScores: ["c.md": 3], limit: 2),
+            [BrainIndex.Pick(path: "a.md", part: 0), BrainIndex.Pick(path: "c.md", part: nil)]
+        )
+    }
+
+    func testALongNoteCountsByItsClosestPart() {
+        let vectors: [String: [[Float]]] = ["longa.md": [[0, 1], [0, 1], [1, 0]], "curta.md": [[0.6, 0.8]]]
+        XCTAssertEqual(
+            BrainIndex.rank(question: [1, 0], vectors: vectors, wordScores: [:], limit: 2),
+            [BrainIndex.Pick(path: "longa.md", part: 2), BrainIndex.Pick(path: "curta.md", part: 0)]
+        )
+    }
+
+    func testANoteIsReadInPartsThatEndAtHeadingsAndShortSectionsStayTogether() {
+        let filler = String(repeating: "Linha de conversa sem nada de especial para contar. ", count: 13)
+        let note = "---\ntags: [x]\n---\n# Viagem\n\(filler)\n\n## Animais\nO gato dorme no sofá.\n\n## Contas\n\(filler)\n\(filler)\n\(filler)"
+        let parts = BrainIndex.parts(of: note)
+        XCTAssertEqual(parts.count, 4)
+        XCTAssertTrue(parts[0].hasPrefix("# Viagem"))
+        XCTAssertFalse(parts[0].contains("tags"))
+        XCTAssertFalse(parts[0].contains("Animais"))
+        XCTAssertTrue(parts[1].hasPrefix("## Animais\nO gato dorme no sofá.\n\n## Contas"))
+        XCTAssertTrue(parts.allSatisfy { $0.count <= BrainIndex.partLength })
+        // Short notes are one part, empty ones none, and a note without line breaks is still cut.
+        XCTAssertEqual(BrainIndex.parts(of: "# Olá\nTexto"), ["# Olá\nTexto"])
+        XCTAssertEqual(BrainIndex.parts(of: "---\ntags: [x]\n---\n"), [])
+        let endless = BrainIndex.parts(of: String(repeating: "a", count: 20_000))
+        XCTAssertEqual(endless.count, BrainIndex.maximumParts)
+        XCTAssertTrue(endless.allSatisfy { $0.count == BrainIndex.partLength })
+        // A huge line costs no more than the parts that are kept.
+        let started = Date()
+        XCTAssertEqual(BrainIndex.parts(of: String(repeating: "imagem", count: 500_000)).count, BrainIndex.maximumParts)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1)
+        XCTAssertEqual(BrainIndex.parts(of: String(repeating: " ", count: 3000) + "\nfim"), ["fim"])
+        // Notes written on Windows are read the same way.
+        XCTAssertEqual(BrainIndex.parts(of: note.replacingOccurrences(of: "\n", with: "\r\n")), parts)
+        // Many short sections: more of the note is covered than its beginning.
+        let sections = (1...40).map { "## Secção \($0)\n" + String(repeating: "Texto da secção. ", count: 25) }.joined(separator: "\n\n")
+        let covered = BrainIndex.parts(of: sections)
+        XCTAssertEqual(covered.count, BrainIndex.maximumParts)
+        XCTAssertGreaterThan(covered.map(\.count).reduce(0, +), 8000)
+        // What is handed over: the part picked, or the whole note when it is short.
+        XCTAssertEqual(BrainIndex.passage(from: note, part: 1, terms: []), parts[1])
+        XCTAssertEqual(BrainIndex.passage(from: "curta", part: 3, terms: []), "curta")
+        XCTAssertTrue(BrainIndex.passage(from: note, part: nil, terms: ["sofa"]).contains("sofá"))
+        // The part picked has none of the question's words and the note has them further on: the words win.
+        XCTAssertTrue(BrainIndex.passage(from: note, part: 0, terms: ["sofa"]).contains("sofá"))
+        XCTAssertEqual(BrainIndex.passage(from: note, part: 0, terms: ["girafa"]), parts[0])
+        // A very short part comes with its neighbour.
+        let uneven = String(repeating: "a", count: 1250) + "\n" + String(repeating: "b", count: 1190)
+        let pieces = BrainIndex.parts(of: uneven)
+        XCTAssertEqual(pieces.map(\.count), [1200, 50, 1190])
+        XCTAssertEqual(BrainIndex.passage(from: uneven, part: 1, terms: []), pieces[1] + "\n" + pieces[2])
+    }
+
+    func testThePassageOfALongNoteIsTheOneThatAnswers() async throws {
+        let filler = String(repeating: "Apontamentos de reuniões sobre prazos e entregas da equipa. ", count: 30)
+        try "# Diário\n\(filler)\n\n## Casa\nO gato dorme no sofá da sala.\n\n## Trabalho\n\(filler)"
+            .write(to: vault.appendingPathComponent("diario.md"), atomically: true, encoding: .utf8)
+        let found = await OllamaEngine.excerptsByMeaning(
+            question: "Onde descansa o felino?",
+            vaultPath: vault.path,
+            folders: [],
+            key: key,
+            indexFolder: index,
+            embed: { await Embedder().embed($0) }
+        )
+        let passage = try XCTUnwrap(found?.first { $0.path == "diario.md" })
+        XCTAssertTrue(passage.text.hasPrefix("## Casa\nO gato dorme no sofá da sala."))
+        XCTAssertFalse(passage.text.contains("# Diário"))
+    }
+
+    func testIndexesOfEarlierVersionsAndOfVaultsLongGoneAreRemoved() throws {
+        try FileManager.default.createDirectory(at: index, withIntermediateDirectories: true)
+        let mine = BrainIndex.file(for: "a", in: index)
+        let earlier = index.appendingPathComponent("0123456789ab.plist")
+        let recent = BrainIndex.file(for: "b", in: index)
+        let forgotten = BrainIndex.file(for: "c", in: index)
+        let unrelated = index.appendingPathComponent("notas.txt")
+        for file in [mine, earlier, recent, forgotten, unrelated] { try Data("x".utf8).write(to: file) }
+        let longAgo = Date().addingTimeInterval(-90 * 86400)
+        try FileManager.default.setAttributes([.modificationDate: longAgo], ofItemAtPath: forgotten.path)
+        try FileManager.default.setAttributes([.modificationDate: longAgo], ofItemAtPath: mine.path)
+
+        BrainIndex.tidy(index, keeping: mine)
+        let left = Set(try FileManager.default.contentsOfDirectory(atPath: index.path))
+        XCTAssertEqual(left, [mine.lastPathComponent, recent.lastPathComponent, unrelated.lastPathComponent])
+        // The one in use counts as used today.
+        let used = try XCTUnwrap(try mine.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        XCTAssertLessThan(Date().timeIntervalSince(used), 60)
     }
 }
 
