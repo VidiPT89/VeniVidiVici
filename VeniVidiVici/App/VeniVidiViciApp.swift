@@ -177,6 +177,9 @@ struct VeniVidiViciApp: App {
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(navigation.showingSplash)
+                Button(settings.t("Search Conversations…", "Procurar nas Conversas…")) { navigation.showingSearch = true }
+                    .keyboardShortcut("f")
+                    .disabled(navigation.showingSplash || navigation.editing != nil || navigation.showingSettings)
                 Divider()
                 ForEach(Array(store.agents.prefix(9).enumerated()), id: \.element.id) { index, agent in
                     Button(agent.name) { navigation.selectedAgentID = agent.id }
@@ -271,6 +274,12 @@ struct Round: Equatable {
     }
 }
 
+/// An answer of one agent passed on to another, as a file attached to the next message.
+struct Handover {
+    var agentID: UUID
+    var attachment: Attachment
+}
+
 /// Where the user is in the app.
 @MainActor
 final class Navigation: ObservableObject {
@@ -285,6 +294,9 @@ final class Navigation: ObservableObject {
     @Published var round: Round?
     /// The agent waiting for the user to confirm its removal.
     @Published var deleting: Agent?
+    @Published var showingSearch = false
+    /// An answer on its way to another agent, until that agent's conversation opens.
+    var handover: Handover?
 
     func startNewAgent() {
         editing = Agent.blank()
@@ -320,7 +332,7 @@ struct RootView: View {
 
 #if DEBUG
 /// Opens the app straight on one screen, for checking the interface while developing:
-/// `-preview squad|editor|settings|chat|table`, optionally with `-previewAgent 2 -previewMessage "..."`,
+/// `-preview squad|editor|settings|chat|table|search`, optionally with `-previewAgent 2 -previewMessage "..."`,
 /// `-previewPopover history|writes` and `-previewBottom YES`,
 /// and `-dataFolder /path` to keep the real squad out of it.
 @MainActor
@@ -347,6 +359,8 @@ enum Preview {
             navigation.showingSettings = true
         case "table":
             navigation.showingRoundTable = true
+        case "search":
+            navigation.showingSearch = true
         case "chat":
             let index = defaults.integer(forKey: "previewAgent")
             guard store.agents.indices.contains(index) else { break }

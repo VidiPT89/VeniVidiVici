@@ -30,6 +30,8 @@ enum EngineError: LocalizedError, Equatable {
     case claudeMissing
     case ollamaUnreachable(String)
     case ollamaNoModel
+    case cannotSeePictures(String)
+    case pictureMissing
     case stopped
     case unfinished
     case failed(String)
@@ -45,6 +47,14 @@ enum EngineError: LocalizedError, Equatable {
             return portuguese ? "O Ollama não responde em \(url)." : "Ollama is not answering at \(url)."
         case .ollamaNoModel:
             return portuguese ? "Não há nenhum modelo do Ollama escolhido." : "No Ollama model is selected."
+        case .cannotSeePictures(let model):
+            return portuguese
+                ? "O modelo \(model) não vê imagens. Escolhe um modelo com visão ou envia sem a imagem."
+                : "The model \(model) cannot see pictures. Choose a model with vision or send without the picture."
+        case .pictureMissing:
+            return portuguese
+                ? "A imagem que ia com esta mensagem já não existe. Anexa-a de novo numa mensagem nova."
+                : "The picture that went with this message is no longer there. Attach it again in a new message."
         case .stopped:
             return portuguese ? "O Claude Code parou de forma inesperada." : "Claude Code stopped unexpectedly."
         case .unfinished:
@@ -71,6 +81,8 @@ struct EngineRequest {
     var config: EngineConfig
     /// What the owner typed, without attached files. Used to look for matching notes.
     var question: String?
+    /// Pictures attached to this message, as JPEG.
+    var images: [Data] = []
 }
 
 enum AgentRunner {

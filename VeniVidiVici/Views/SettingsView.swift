@@ -7,6 +7,12 @@ struct SettingsView: View {
     @State private var ollamaStatus: OllamaStatus = .checking
     @State private var createFailed = false
     @State private var shortcutFailed = false
+    @State private var checkingUpdate = false
+    @State private var update: UpdateCheck.Outcome?
+
+    private var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    }
 
     private enum OllamaStatus: Equatable {
         case checking, offline
@@ -100,8 +106,8 @@ struct SettingsView: View {
                                     "O macOS não aplicou a alteração. Move a app para a pasta Aplicações e tenta de novo, ou autoriza em Definições do Sistema, Geral, Itens de início de sessão."
                                 )
                                 : settings.t(
-                                    "Daily routines keep running with the window closed, as long as the app has not been quit. Opening at login means they do not depend on you opening it.",
-                                    "As rotinas diárias continuam a correr com a janela fechada, desde que não saias da app. Abrir ao iniciar sessão faz com que não dependam de a abrires."
+                                    "Routines keep running with the window closed, as long as the app has not been quit. Opening at login means they do not depend on you opening it.",
+                                    "As rotinas continuam a correr com a janela fechada, desde que não saias da app. Abrir ao iniciar sessão faz com que não dependam de a abrires."
                                 ))
                             .font(Theme.body(12))
                             .foregroundStyle(settings.loginItemFailed ? Theme.danger : Theme.muted)
@@ -198,7 +204,7 @@ struct SettingsView: View {
                         HStack(alignment: .top, spacing: 14) {
                             AppLogo(size: 72)
                             VStack(alignment: .leading, spacing: 7) {
-                                Text("VeniVidiVici \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
+                                Text("VeniVidiVici \(version)")
                                     .font(Theme.body(13.5, weight: .bold))
                                     .foregroundStyle(Theme.text)
                                 Text("Developed by \(Credits.developer)")
@@ -208,6 +214,31 @@ struct SettingsView: View {
                                     CreditLink(label: Credits.siteLabel, symbol: "globe", url: Credits.site)
                                     CreditLink(label: Credits.githubLabel, symbol: "chevron.left.forwardslash.chevron.right", url: Credits.github)
                                 }
+                                HStack(spacing: 10) {
+                                    Button(settings.t("Check for updates", "Procurar atualizações")) {
+                                        checkingUpdate = true
+                                        Task {
+                                            update = await UpdateCheck.run(current: version)
+                                            checkingUpdate = false
+                                        }
+                                    }
+                                    .buttonStyle(SoftButtonStyle())
+                                    .disabled(checkingUpdate)
+                                    switch update {
+                                    case .upToDate:
+                                        Text(settings.t("You have the latest version.", "Tens a versão mais recente."))
+                                            .font(Theme.body(12)).foregroundStyle(Theme.muted)
+                                    case .newer(let found):
+                                        Link(settings.t("Version \(found) is out", "Saiu a versão \(found)"), destination: UpdateCheck.page)
+                                            .font(Theme.body(12, weight: .semibold))
+                                    case .failed:
+                                        Text(settings.t("Could not reach GitHub.", "Não foi possível chegar ao GitHub."))
+                                            .font(Theme.body(12)).foregroundStyle(Theme.gold)
+                                    case nil:
+                                        EmptyView()
+                                    }
+                                }
+                                .padding(.top, 2)
                             }
                         }
                     }

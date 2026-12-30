@@ -28,13 +28,15 @@
 - ✅ Two engines per agent: Claude Code (uses the subscription you already have) or a local model through Ollama (free and offline)
 - ✅ Live answers with Markdown, tables included, and a status line that shows the note the agent is reading or writing
 - ✅ Several conversations per agent, with a searchable history that can be copied as Markdown
+- ✅ Search (`⌘F`) across the conversations of every agent
+- ✅ **Ask again** replaces the last answer with a new one, and **Pass to…** hands an answer to another agent
 - ✅ Round table: ask several agents the same question at once, read their answers side by side and have one agent compare them
 - ✅ Every answer lists the notes it read and the notes it wrote; one click opens them in Obsidian
 - ✅ A per-agent record of everything it wrote in the vault
 - ✅ When an agent changes a note that already existed, a copy of the earlier version is kept for 30 days and can be restored with one click
 - ✅ A badge on the Dock icon counts the agents with an answer you have not read yet
-- ✅ Attach notes, text files and PDFs by dropping them on the conversation
-- ✅ Daily routines: an agent can do one thing by itself every day at a set time, while the app is running, even with the window closed
+- ✅ Attach notes, text files, PDFs and pictures by dropping them on the conversation, or paste a copied screenshot
+- ✅ Routines: an agent can do one thing by itself at a set time, every day or on the weekdays you choose, while the app is running, even with the window closed
 - ✅ The squad in the menu bar: who is working, who has an answer waiting, and one click to open any agent
 - ✅ Optional opening at login, notifications when an agent answers in the background, and a shortcut (`⌃⌥⌘V`) to bring the app to the front from anywhere
 - ✅ Ollama agents find notes by meaning when an embedding model such as `nomic-embed-text` is installed
@@ -45,7 +47,7 @@
 - ✅ Animated introduction, staggered cards, sliding navigation and reduced motion support
 - ✅ English by default, with Portuguese (Portugal) in Settings
 - ✅ Dark, light and system appearance
-- ✅ Entirely local data, with no accounts, analytics or third-party dependencies
+- ✅ Entirely local data, with no accounts, analytics or third-party dependencies; the only call home is the update check you start yourself
 
 ## 🛠️ Tech Stack
 
@@ -94,10 +96,12 @@ For development, run `xcodegen generate` and open `VeniVidiVici.xcodeproj`.
 3. Press **New agent** (`⌘N`), or pick one of the specialists, then choose the character, the speciality, the engine and what the agent may do in your notes.
 4. Click an agent to talk to it. `Return` sends the message and **Stop** interrupts an answer.
 5. **New conversation** (`⇧⌘N`) starts over with the same agent and keeps the earlier ones in **History**. Right-click an agent to edit, duplicate, export, move up or down, or delete it.
-6. Drop notes, text files or PDFs on a conversation, or use the paperclip, to hand them to the agent with your next message. Up to five files, each cut at 40,000 characters.
-7. In the agent editor, turn on **Daily routine** to have the agent run one instruction by itself once a day. It runs in a conversation of its own, at that time or as soon as the app is opened afterwards. Closing the window does not stop routines; quitting the app does. If the Second Brain folder is not there, as with an unplugged disk, routines that use the notes wait for it. In Settings, the menu bar icon can be turned off and the app can be set to open at login, so routines do not depend on you opening it. Settings also has notifications for answers that arrive while the app is not in front (clicking one opens that conversation) and the `⌃⌥⌘V` shortcut; both are off until you turn them on.
+6. Drop notes, text files, PDFs or pictures on a conversation, or use the paperclip, to hand them to the agent with your next message. With the message field active, `⌘V` attaches copied files or a copied picture, such as a screenshot. Up to five files; text is cut at 40,000 characters and pictures are scaled down. Ollama agents need a model with vision to see pictures.
+7. In the agent editor, turn on **Routine** to have the agent run one instruction by itself, every day or only on the weekdays you choose. It runs in a conversation of its own, at that time or as soon as the app is opened later that day. Closing the window does not stop routines; quitting the app does. If the Second Brain folder is not there, as with an unplugged disk, routines that use the notes wait for it. In Settings, the menu bar icon can be turned off and the app can be set to open at login, so routines do not depend on you opening it. Settings also has notifications for answers that arrive while the app is not in front (clicking one opens that conversation) and the `⌃⌥⌘V` shortcut; both are off until you turn them on.
 8. **Round table** (`⇧⌘R`) asks the agents you choose the same question. Each one answers in a conversation of its own, which **Open** continues. Busy agents sit that question out. Once two or more have answered, **Compare the answers with…** asks an agent of your choice where they agree, where they differ and what it recommends.
-9. `⌘1` to `⌘9` jump to an agent and `⌘0` returns to the squad. Right-click a conversation in **History** to copy it as Markdown.
+9. `⌘1` to `⌘9` jump to an agent and `⌘0` returns to the squad. Right-click a conversation in **History** to copy it as Markdown. **Search** (`⌘F`) looks in what you asked and in what the agents answered, across the whole squad.
+10. Under the last answer, **Ask again** replaces it with a new one (not offered when the answer wrote a note). **Pass to…** opens a new conversation with another agent, with the answer attached, so you can say what to do with it.
+11. **Check for updates**, in Settings, asks GitHub whether a newer version was published. It only runs when you press it.
 
 The first time an agent reads a vault that lives on the Desktop or in Documents, macOS asks whether VeniVidiVici may access that folder.
 
@@ -120,11 +124,11 @@ When the vault has a `CLAUDE.md` or `AGENTS.md` at its root, agents with access 
 - Before an agent changes an existing note, the app copies it to its own folder. **Earlier version**, next to the note in the answer, shows that copy in the Finder or puts it back after you confirm; the version it replaces is kept as a copy too.
 - Quitting the app stops any agent that is still working.
 - Deleting an agent removes it and its conversations from the app. Notes stay untouched.
-- Attached files are read by the app and handed over as text. The agent gets no access to the place they came from.
+- Attached files are read by the app and handed over as text, or as a scaled-down copy for pictures. The agent gets no access to the place they came from.
 
 ### Where data is kept
 
-Agents and conversations are stored in `~/Library/Application Support/VeniVidiVici/`. Copies of changed notes are in its `backups` folder and are cleared after 30 days.
+Agents and conversations are stored in `~/Library/Application Support/VeniVidiVici/`. Pictures attached to messages are in its `pictures` folder and leave with their conversation. Copies of changed notes are in its `backups` folder and are cleared after 30 days.
 
 ## 🧪 Testing
 
@@ -133,7 +137,7 @@ xcodegen generate
 xcodebuild -project VeniVidiVici.xcodeproj -scheme VeniVidiVici test
 ```
 
-The tests cover the pixel characters, the agent briefing, the limits given to each access level, the answer stream parsers, the vault search and its ordering by meaning, attachments, conversations and their history, the round table, daily routines, export and import, files saved by earlier versions, the copies kept before a note is changed, Markdown tables, and the rule that saving never replaces a note.
+The tests cover the pixel characters, the agent briefing, the limits given to each access level, the answer stream parsers, the vault search and its ordering by meaning, attachments and pictures, conversations and their history, search across agents, asking again, the round table, routines and their weekdays, export and import, files saved by earlier versions, the copies kept before a note is changed, Markdown tables, and the rule that saving never replaces a note.
 
 ## 📄 License
 

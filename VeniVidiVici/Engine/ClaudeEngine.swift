@@ -4,6 +4,7 @@ import Foundation
 enum ClaudeEngine {
     static let models: [(id: String, label: String)] = [
         ("", "Default"),
+        ("fable", "Fable"),
         ("sonnet", "Sonnet"),
         ("opus", "Opus"),
         ("haiku", "Haiku"),
@@ -79,6 +80,12 @@ enum ClaudeEngine {
             "--output-format", "stream-json",
             "--verbose",
             "--include-partial-messages",
+        ]
+        // Pictures cannot travel as plain text: the message goes as one line of JSON instead.
+        if !request.images.isEmpty {
+            arguments += ["--input-format", "stream-json"]
+        }
+        arguments += [
             "--restricted",
             "--strict-mcp-config",
             "--disable-slash-commands",
@@ -114,6 +121,22 @@ enum ClaudeEngine {
         return "Our conversation so far:\n\n\(earlier)\n\nOwner's new message:\n\(request.userText)"
     }
 
+    /// What is written to standard input: the text alone, or a JSON message carrying the pictures too.
+    static func input(for request: EngineRequest) -> Data {
+        let text = prompt(for: request)
+        guard !request.images.isEmpty else { return Data(text.utf8) }
+        var content: [[String: Any]] = request.images.map { picture in
+            [
+                "type": "image",
+                "source": ["type": "base64", "media_type": "image/jpeg", "data": picture.base64EncodedString()],
+            ]
+        }
+        content.append(["type": "text", "text": text])
+        let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": content]]
+        let line = (try? JSONSerialization.data(withJSONObject: message)) ?? Data()
+        return line + Data("\n".utf8)
+    }
+
     static func run(_ request: EngineRequest) -> AsyncThrowingStream<EngineEvent, Error> {
         AsyncThrowingStream { continuation in
             guard let executable = request.config.claudePath else {
@@ -134,15 +157,20 @@ enum ClaudeEngine {
                     process.standardInput = input
                     process.standardOutput = output
                     process.standardError = errors
+                    // Told when the engine ends, instead of waiting on a thread: that wait could miss the end and never return.
+                    let ended = AsyncStream<Void> { end in
+                        process.terminationHandler = { _ in
+                            end.yield()
+                            end.finish()
+                        }
+                    }
                     try Task.checkCancellation()
                     try process.run()
                     running.add(process)
                     defer { running.remove(process) }
                     // Read as it comes, so a talkative failure cannot fill the pipe and stall the process.
                     let complaints = Task.detached { errors.fileHandleForReading.readDataToEndOfFile() }
-                    if let data = prompt(for: request).data(using: .utf8) {
-                        try? input.fileHandleForWriting.write(contentsOf: data)
-                    }
+                    try? input.fileHandleForWriting.write(contentsOf: ClaudeEngine.input(for: request))
                     try? input.fileHandleForWriting.close()
 
                     var parser = ClaudeStreamParser()
@@ -159,7 +187,7 @@ enum ClaudeEngine {
                             }
                         }
                     }
-                    process.waitUntilExit()
+                    for await _ in ended { break }
 
                     if let failure = parser.failure {
                         throw failure.isEmpty ? EngineError.unfinished : EngineError.failed(failure)

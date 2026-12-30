@@ -21,6 +21,17 @@ struct RunState: Equatable {
     }
 }
 
+/// A conversation found by searching every agent's history.
+struct SearchHit: Identifiable, Equatable {
+    var agentID: UUID
+    var conversationID: UUID
+    var title: String
+    /// The text around the first match.
+    var snippet: String
+    var date: Date
+    var id: UUID { conversationID }
+}
+
 /// The squad: agents, their conversations and the work in progress.
 @MainActor
 final class AgentStore: ObservableObject {
@@ -71,6 +82,8 @@ final class AgentStore: ObservableObject {
     /// The conversation holding the reply each unread mark is about.
     private var unreadConversation: [UUID: UUID] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
+    /// Answers being asked for again, by the reply meant to replace them, with the engine session they belonged to.
+    private var replaced: [UUID: (answers: [ChatMessage], session: String?)] = [:]
     private let folder: URL
 
     nonisolated static var supportFolder: URL {
@@ -154,6 +167,7 @@ final class AgentStore: ObservableObject {
         celebrating.remove(agent.id)
         try? FileManager.default.removeItem(at: threadsURL(agent.id))
         try? FileManager.default.removeItem(at: legacyConversationURL(agent.id))
+        try? FileManager.default.removeItem(at: picturesFolder(agent.id))
         persistAgents()
     }
 
@@ -178,6 +192,8 @@ final class AgentStore: ObservableObject {
         agent.routine?.enabled = false
         agent.routine?.lastRun = nil
         agent.folders = agent.folders.filter { !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("/") }
+        let days = Set(agent.routine?.weekdays ?? []).filter { (1...7).contains($0) }
+        agent.routine?.weekdays = days.isEmpty || days.count == 7 ? nil : days.sorted()
         save(agent)
         return agent
     }
@@ -215,6 +231,42 @@ final class AgentStore: ObservableObject {
             }
         }
         return found.sorted { $0.date > $1.date }
+    }
+
+    /// Conversations of any agent that mention `query`, most recent first. Accents and case do not count.
+    func search(_ query: String, limit: Int = 60) -> [SearchHit] {
+        let needle = BrainVault.fold(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !needle.isEmpty else { return [] }
+        var hits: [SearchHit] = []
+        for agent in agents {
+            for conversation in threads[agent.id] ?? [] {
+                let texts = [conversation.title] + conversation.messages.filter { $0.role != .error }.map(\.text)
+                guard let found = texts.first(where: { BrainVault.fold($0).contains(needle) }) else { continue }
+                hits.append(SearchHit(
+                    agentID: agent.id,
+                    conversationID: conversation.id,
+                    title: conversation.title,
+                    snippet: Self.snippet(of: found, around: needle),
+                    date: conversation.updatedAt
+                ))
+            }
+        }
+        return Array(hits.sorted { $0.date > $1.date }.prefix(limit))
+    }
+
+    /// One line of `text` around the first place `needle` shows up.
+    static func snippet(of text: String, around needle: String, length: Int = 140) -> String {
+        let line = text.split(whereSeparator: \.isNewline).map(String.init)
+            .first { BrainVault.fold($0).contains(needle) } ?? text
+        let flat = line.trimmingCharacters(in: .whitespaces)
+        guard flat.count > length else { return flat }
+        // Folding nearly always keeps one character per character, so the place found is close to the place to show.
+        let folded = BrainVault.fold(flat)
+        let offset = folded.range(of: needle).map { folded.distance(from: folded.startIndex, to: $0.lowerBound) } ?? 0
+        let begin = max(0, min(offset - length / 3, flat.count - length))
+        let start = flat.index(flat.startIndex, offsetBy: begin)
+        let end = flat.index(start, offsetBy: length, limitedBy: flat.endIndex) ?? flat.endIndex
+        return (begin > 0 ? "…" : "") + flat[start..<end] + (end < flat.endIndex ? "…" : "")
     }
 
     func isRunning(_ agentID: UUID) -> Bool {
@@ -259,6 +311,11 @@ final class AgentStore: ObservableObject {
 
     func deleteConversation(_ conversationID: UUID, agentID: UUID) {
         if runs[agentID]?.conversationID == conversationID { stop(agentID) }
+        for message in conversation(conversationID, agentID: agentID)?.messages ?? [] {
+            for name in message.images ?? [] {
+                try? FileManager.default.removeItem(at: pictureURL(name, agentID: agentID))
+            }
+        }
         threads[agentID]?.removeAll { $0.id == conversationID }
         if current[agentID] == conversationID {
             current[agentID] = history(for: agentID).first?.id
@@ -305,9 +362,22 @@ final class AgentStore: ObservableObject {
 
         let history = conversation.messages
         var message = ChatMessage(role: .user, text: trimmed)
+        var pictures: [Data] = []
         if !attachments.isEmpty {
             message.attachments = attachments.map(\.name)
-            message.attachmentText = Attachment.block(for: attachments)
+            let block = Attachment.block(for: attachments)
+            if !block.isEmpty { message.attachmentText = block }
+            // Pictures are kept as files of their own, so the conversation file stays small.
+            var names: [String] = []
+            for picture in attachments.compactMap(\.image) {
+                let name = UUID().uuidString + ".jpg"
+                let url = pictureURL(name, agentID: agentID)
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                guard (try? picture.write(to: url, options: .atomic)) != nil else { continue }
+                names.append(name)
+                pictures.append(picture)
+            }
+            if !names.isEmpty { message.images = names }
         }
         if conversation.title.isEmpty {
             conversation.title = newConversationTitle ?? Conversation.title(from: trimmed)
@@ -318,24 +388,86 @@ final class AgentStore: ObservableObject {
         conversation.updatedAt = Date()
         replace(conversation, agentID: agentID)
         persistThreads(agentID)
-        start(agent: agent, text: message.fullText, question: message.text, history: history, conversationID: conversation.id, replyID: reply.id, config: config)
+        start(agent: agent, text: message.fullText, question: message.text, images: pictures, history: history, conversationID: conversation.id, replyID: reply.id, config: config)
         return conversation.id
     }
 
-    /// Asks again after a failed reply.
+    /// Asks the last question again, after a failed reply or to get another answer.
     func retry(_ agentID: UUID, config: EngineConfig) {
-        guard runs[agentID] == nil, let agent = agent(agentID) else { return }
+        guard canRetry(agentID), let agent = agent(agentID) else { return }
         var conversation = conversation(for: agentID)
         guard let last = conversation.messages.lastIndex(where: { $0.role == .user }) else { return }
         let question = conversation.messages[last]
+        let pictures = (question.images ?? []).compactMap { try? Data(contentsOf: pictureURL($0, agentID: agentID)) }
+        guard pictures.count == (question.images ?? []).count else {
+            // Asking without the picture would get an answer about nothing.
+            if conversation.messages.last?.text != EngineError.pictureMissing.text(config.language) {
+                update(conversation.id, agentID: agentID) {
+                    $0.messages.append(ChatMessage(role: .error, text: EngineError.pictureMissing.text(config.language)))
+                }
+                persistThreads(agentID)
+            }
+            return
+        }
+        let reply = ChatMessage(role: .agent, text: "")
+        let answers = Array(conversation.messages[(last + 1)...]).filter { $0.role == .agent }
+        if !answers.isEmpty {
+            // Kept until the new answer starts arriving, so a failure does not cost the one there was.
+            replaced[reply.id] = (answers, conversation.sessionID)
+            // The engine session remembers the answer being replaced: start a new one from what is kept.
+            conversation.sessionID = nil
+        }
         conversation.messages.removeSubrange((last + 1)...)
         let history = Array(conversation.messages[..<last])
-        let reply = ChatMessage(role: .agent, text: "")
         conversation.messages.append(reply)
         conversation.updatedAt = Date()
         replace(conversation, agentID: agentID)
         persistThreads(agentID)
-        start(agent: agent, text: question.fullText, question: question.text, history: history, conversationID: conversation.id, replyID: reply.id, config: config)
+        start(agent: agent, text: question.fullText, question: question.text, images: pictures, history: history, conversationID: conversation.id, replyID: reply.id, config: config)
+    }
+
+    /// True when the last question of the open conversation can be asked again:
+    /// what came after it left nothing in the vault that asking again would lose track of.
+    func canRetry(_ agentID: UUID) -> Bool {
+        let messages = conversation(for: agentID).messages
+        guard runs[agentID] == nil, let last = messages.lastIndex(where: { $0.role == .user }) else { return false }
+        return !messages[(last + 1)...].contains { !($0.written ?? []).isEmpty || $0.savedPath != nil }
+    }
+
+    /// True when the last message of the open conversation is an answer that can be asked for again.
+    func canAskAgain(_ agentID: UUID) -> Bool {
+        conversation(for: agentID).messages.last?.role == .agent && canRetry(agentID)
+    }
+
+    /// Puts back the answer that was being replaced, when the new one never arrived.
+    private func restoreReplaced(_ replyID: UUID, conversationID: UUID, agentID: UUID) {
+        guard let old = replaced.removeValue(forKey: replyID) else { return }
+        update(conversationID, agentID: agentID) { conversation in
+            guard let last = conversation.messages.lastIndex(where: { $0.role == .user }) else { return }
+            conversation.messages.removeAll { $0.id == replyID }
+            conversation.messages.insert(contentsOf: old.answers, at: min(last + 1, conversation.messages.count))
+            conversation.sessionID = old.session
+        }
+    }
+
+    /// Where a picture attached to a message is kept.
+    func pictureURL(_ name: String, agentID: UUID) -> URL {
+        // Only names the app gives: anything else points at a file that is not there.
+        let last = (name as NSString).lastPathComponent
+        let safe = last.hasSuffix(".jpg") && !last.hasPrefix(".") ? last : "missing.jpg"
+        return picturesFolder(agentID).appendingPathComponent(safe)
+    }
+
+    /// The latest pictures of earlier messages, for an engine that is not continuing a session and so never saw them.
+    private func earlierPictures(in history: [ChatMessage], agentID: UUID, room: Int) async -> [Data] {
+        let files = history.flatMap { $0.images ?? [] }.suffix(max(0, room)).map { pictureURL($0, agentID: agentID) }
+        guard !files.isEmpty else { return [] }
+        return await Task.detached { files.compactMap { try? Data(contentsOf: $0) } }.value
+    }
+
+    private func picturesFolder(_ agentID: UUID) -> URL {
+        folder.appendingPathComponent("pictures", isDirectory: true)
+            .appendingPathComponent(agentID.uuidString, isDirectory: true)
     }
 
     func stop(_ agentID: UUID) {
@@ -343,6 +475,11 @@ final class AgentStore: ObservableObject {
         tasks[agentID] = nil
         if let run = runs[agentID] {
             runs[agentID] = nil
+            if !run.hasText, conversation(run.conversationID, agentID: agentID)?.messages.first(where: { $0.id == run.replyID })?.text.isEmpty == true {
+                restoreReplaced(run.replyID, conversationID: run.conversationID, agentID: agentID)
+            } else {
+                replaced[run.replyID] = nil
+            }
             // A note that was being changed may or may not have been: its earlier version stays within reach.
             let touched = run.written + run.kept.keys.filter { !run.written.contains($0) }.sorted()
             if !touched.isEmpty {
@@ -382,19 +519,25 @@ final class AgentStore: ObservableObject {
 
     // MARK: Running
 
-    private func start(agent: Agent, text: String, question: String, history: [ChatMessage], conversationID: UUID, replyID: UUID, config: EngineConfig) {
+    private func start(agent: Agent, text: String, question: String, images: [Data], history: [ChatMessage], conversationID: UUID, replyID: UUID, config: EngineConfig) {
         let id = agent.id
         celebrating.remove(id)
         runs[id] = RunState(conversationID: conversationID, replyID: replyID)
         tasks[id] = Task { [weak self] in
-            await self?.perform(agent: agent, text: text, question: question, history: history, conversationID: conversationID, replyID: replyID, config: config, mayRetry: true)
+            await self?.perform(agent: agent, text: text, question: question, images: images, history: history, conversationID: conversationID, replyID: replyID, config: config, mayRetry: true)
         }
     }
 
-    private func perform(agent: Agent, text: String, question: String, history: [ChatMessage], conversationID: UUID, replyID: UUID, config: EngineConfig, mayRetry: Bool) async {
+    private func perform(agent: Agent, text: String, question: String, images: [Data], history: [ChatMessage], conversationID: UUID, replyID: UUID, config: EngineConfig, mayRetry: Bool) async {
         let id = agent.id
         let session = agent.engine == .claude ? conversation(conversationID, agentID: id)?.sessionID : nil
-        let request = EngineRequest(agent: agent, userText: text, history: history, sessionID: session, config: config, question: question)
+        var pictures = images
+        if session == nil {
+            let earlier = await earlierPictures(in: history, agentID: id, room: Attachment.maximumCount - images.count)
+            if Task.isCancelled { return }
+            pictures = earlier + images
+        }
+        let request = EngineRequest(agent: agent, userText: text, history: history, sessionID: session, config: config, question: question, images: pictures)
         var received = false
         var read: [String] = []
         var written: [String] = []
@@ -444,7 +587,7 @@ final class AgentStore: ObservableObject {
             if session != nil, !received, mayRetry, (error as? EngineError)?.isLostSession == true {
                 // The saved session could not be continued: start a new one with the history.
                 update(conversationID, agentID: id) { $0.sessionID = nil }
-                await perform(agent: agent, text: text, question: question, history: history, conversationID: conversationID, replyID: replyID, config: config, mayRetry: false)
+                await perform(agent: agent, text: text, question: question, images: images, history: history, conversationID: conversationID, replyID: replyID, config: config, mayRetry: false)
                 return
             }
             if session == nil, !received {
@@ -457,6 +600,11 @@ final class AgentStore: ObservableObject {
         }
 
         if Task.isCancelled { return }
+        if received {
+            replaced[replyID] = nil
+        } else {
+            restoreReplaced(replyID, conversationID: conversationID, agentID: id)
+        }
 
         // Only files that really exist count as written: a refused edit leaves nothing behind.
         if !written.isEmpty, let vault = config.vaultPath {

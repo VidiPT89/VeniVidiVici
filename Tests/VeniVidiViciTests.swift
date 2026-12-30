@@ -991,3 +991,368 @@ final class StoreTests: XCTestCase {
         store.stopAll()
     }
 }
+
+final class PictureTests: XCTestCase {
+    /// A PNG of the given size, see-through except for nothing: every pixel is transparent.
+    private func transparentPNG(width: Int, height: Int) throws -> Data {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let image = try XCTUnwrap(context.makeImage())
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    func testPicturesAreScaledDownAndGetAWhiteBackground() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-pictures-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("captura.png")
+        try transparentPNG(width: 3000, height: 1500).write(to: file)
+
+        let attachment = try XCTUnwrap(Attachment.load(file))
+        XCTAssertEqual(attachment.name, "captura.png")
+        XCTAssertTrue(attachment.text.isEmpty)
+        let jpeg = try XCTUnwrap(attachment.image)
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(jpeg as CFData, nil))
+        XCTAssertEqual(CGImageSourceGetType(source) as String?, "public.jpeg")
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertEqual(image.width, Attachment.longestSide)
+        XCTAssertEqual(image.height, Attachment.longestSide / 2)
+
+        // What was see-through comes out white, not black.
+        let pixel = try XCTUnwrap(CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        pixel.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let bytes = try XCTUnwrap(pixel.data).assumingMemoryBound(to: UInt8.self)
+        XCTAssertGreaterThan(bytes[0], 240)
+
+        // Pictures are not text: they stay out of the block of attached files.
+        XCTAssertEqual(Attachment.block(for: [attachment]), "")
+    }
+
+    func testACopiedPictureOrFileIsAttachedAndCopiedTextIsLeftToBePasted() throws {
+        let board = NSPasteboard(name: NSPasteboard.Name("vvv-test-" + UUID().uuidString))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setData(try transparentPNG(width: 40, height: 20), forType: .png)
+        let picture = try XCTUnwrap(Attachment.pasted(from: board))
+        let loaded = Attachment.load(picture, pictureName: "Colada.jpg")
+        XCTAssertEqual(loaded.map(\.name), ["Colada.jpg"])
+        XCTAssertNotNil(loaded.first?.image)
+
+        board.clearContents()
+        board.setString("só texto", forType: .string)
+        XCTAssertNil(Attachment.pasted(from: board))
+
+        // Text copied together with its picture, as a spreadsheet does, is pasted as text.
+        board.clearContents()
+        board.setString("A1", forType: .string)
+        board.setData(try transparentPNG(width: 4, height: 4), forType: .png)
+        XCTAssertNil(Attachment.pasted(from: board))
+
+        // Copied files are attached; the ones that cannot be are left out.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-paste-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let note = folder.appendingPathComponent("nota.md")
+        try "Olá".write(to: note, atomically: true, encoding: .utf8)
+        let archive = folder.appendingPathComponent("pacote.zip")
+        try Data([0x50, 0x4B, 0x03, 0x04, 0xFF, 0xFE]).write(to: archive)
+        board.clearContents()
+        board.writeObjects([note as NSURL, archive as NSURL])
+        let files = try XCTUnwrap(Attachment.pasted(from: board))
+        XCTAssertEqual(files, .files([note, archive]))
+        XCTAssertEqual(Attachment.load(files, pictureName: "x.jpg").map(\.name), ["nota.md"])
+    }
+
+    func testADrawingThatIsTextIsStillAttachedAsText() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-svg-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("diagrama.svg")
+        try "<svg xmlns=\"http://www.w3.org/2000/svg\"><text>Farol</text></svg>".write(to: file, atomically: true, encoding: .utf8)
+        let attachment = try XCTUnwrap(Attachment.load(file))
+        XCTAssertNil(attachment.image)
+        XCTAssertTrue(attachment.text.contains("Farol"))
+    }
+
+    func testClaudeGetsPicturesAsOneLineOfJSON() throws {
+        var agent = Agent.blank()
+        agent.name = "Scout"
+        let config = EngineConfig(vaultPath: nil, claudePath: "/bin/echo", ollamaURL: "http://localhost:11434", language: .en)
+        var request = EngineRequest(agent: agent, userText: "O que vês?", history: [], sessionID: nil, config: config)
+        XCTAssertFalse(ClaudeEngine.arguments(for: request, newSessionID: "s").contains("--input-format"))
+        XCTAssertEqual(String(data: ClaudeEngine.input(for: request), encoding: .utf8), "O que vês?")
+
+        request.images = [Data([1, 2, 3])]
+        let arguments = ClaudeEngine.arguments(for: request, newSessionID: "s")
+        XCTAssertEqual(arguments.firstIndex(of: "--input-format").map { arguments[$0 + 1] }, "stream-json")
+        let input = ClaudeEngine.input(for: request)
+        XCTAssertEqual(input.last, UInt8(ascii: "\n"))
+        XCTAssertEqual(input.filter { $0 == UInt8(ascii: "\n") }.count, 1)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: input) as? [String: Any])
+        XCTAssertEqual(object["type"] as? String, "user")
+        let content = try XCTUnwrap((object["message"] as? [String: Any])?["content"] as? [[String: Any]])
+        XCTAssertEqual(content.map { $0["type"] as? String }, ["image", "text"])
+        XCTAssertEqual((content[0]["source"] as? [String: Any])?["data"] as? String, "AQID")
+        XCTAssertEqual(content[1]["text"] as? String, "O que vês?")
+    }
+
+    func testOllamaGetsPicturesOnTheLatestMessageAndSaysWhetherAModelSees() {
+        let body = OllamaEngine.body([["role": "system", "content": "s"], ["role": "user", "content": "u"]], images: [Data([1, 2, 3])])
+        XCTAssertNil(body[0]["images"])
+        XCTAssertEqual(body[1]["images"] as? [String], ["AQID"])
+        XCTAssertNil(OllamaEngine.body([["role": "user", "content": "u"]], images: [])[0]["images"])
+
+        XCTAssertEqual(OllamaEngine.parseCanSeePictures(Data(#"{"capabilities":["completion","vision"]}"#.utf8)), true)
+        XCTAssertEqual(OllamaEngine.parseCanSeePictures(Data(#"{"capabilities":["completion"]}"#.utf8)), false)
+        XCTAssertNil(OllamaEngine.parseCanSeePictures(Data(#"{"details":{}}"#.utf8)))
+    }
+}
+
+final class WeekdayRoutineTests: XCTestCase {
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Lisbon")!
+        return calendar
+    }
+
+    private func date(_ day: Int, _ hour: Int) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))!
+    }
+
+    func testARoutineOnlyRunsOnItsDays() {
+        // 28 December 2026 is a Monday: weekday 2.
+        var routine = Routine(enabled: true, hour: 9, minute: 0, prompt: "Revê a semana", weekdays: [2])
+        XCTAssertTrue(routine.isDue(now: date(28, 10), calendar: calendar))
+        XCTAssertFalse(routine.isDue(now: date(29, 10), calendar: calendar))
+        routine.weekdays = nil
+        XCTAssertTrue(routine.isDue(now: date(29, 10), calendar: calendar))
+        routine.weekdays = []
+        XCTAssertTrue(routine.isDue(now: date(29, 10), calendar: calendar))
+    }
+
+    func testARoutineSavedBeforeThereWereDaysRunsEveryDay() throws {
+        let saved = Data(#"{"enabled":true,"hour":9,"minute":0,"prompt":"x"}"#.utf8)
+        let routine = try JSONDecoder().decode(Routine.self, from: saved)
+        XCTAssertNil(routine.weekdays)
+        XCTAssertTrue(routine.isDue(now: date(30, 10), calendar: calendar))
+    }
+}
+
+final class UpdateCheckTests: XCTestCase {
+    func testVersionsAreComparedNumberByNumber() {
+        XCTAssertTrue(UpdateCheck.isNewer("1.10.0", than: "1.9.2"))
+        XCTAssertTrue(UpdateCheck.isNewer("2.0", than: "1.9.9"))
+        XCTAssertFalse(UpdateCheck.isNewer("1.8.0", than: "1.8.0"))
+        XCTAssertFalse(UpdateCheck.isNewer("1.7.0", than: "1.8.0"))
+        XCTAssertFalse(UpdateCheck.isNewer("1.8", than: "1.8.0"))
+        XCTAssertEqual(UpdateCheck.parseVersion(Data(#"{"tag_name":"v1.7.0"}"#.utf8)), "1.7.0")
+        XCTAssertNil(UpdateCheck.parseVersion(Data(#"{"message":"Not Found"}"#.utf8)))
+    }
+}
+
+@MainActor
+final class AnsweringTests: XCTestCase {
+    private var folder: URL!
+    private var config: EngineConfig!
+
+    /// Stands in for the engine: answers "fresh" to a new session and "resumed" to a continued one.
+    override func setUp() async throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-answers-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let engine = folder.appendingPathComponent("engine.sh")
+        try """
+        #!/bin/sh
+        cat > /dev/null
+        case " $* " in *" --resume "*) answer=resumed ;; *) answer=fresh ;; esac
+        echo '{"type":"system","subtype":"init","session_id":"s1"}'
+        echo "{\\"type\\":\\"result\\",\\"is_error\\":false,\\"result\\":\\"$answer\\"}"
+        """.write(to: engine, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: engine.path)
+        config = EngineConfig(vaultPath: nil, claudePath: engine.path, ollamaURL: "http://localhost:1", language: .en)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func hired(_ store: AgentStore, name: String = "Scout") -> Agent {
+        var agent = Agent.blank()
+        agent.name = name
+        agent.engine = .claude
+        agent.brainAccess = .none
+        store.save(agent)
+        return agent
+    }
+
+    private func waitUntilIdle(_ store: AgentStore, _ id: UUID) async throws {
+        for _ in 0..<500 where store.isRunning(id) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(store.isRunning(id))
+    }
+
+    func testAskingAgainReplacesTheAnswerAndStartsANewSession() async throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        let agent = hired(store)
+        store.send("Olá", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.messages(for: agent.id).map(\.text), ["Olá", "fresh"])
+
+        store.send("E agora?", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.messages(for: agent.id).last?.text, "resumed")
+
+        // The session remembers the answer being replaced, so it is not continued.
+        XCTAssertTrue(store.canAskAgain(agent.id))
+        store.retry(agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.messages(for: agent.id).map(\.text), ["Olá", "fresh", "E agora?", "fresh"])
+    }
+
+    func testAnAnswerThatWroteANoteCannotBeAskedAgain() async throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        let agent = hired(store)
+        XCTAssertFalse(store.canAskAgain(agent.id))
+        store.send("Olá", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        let reply = try XCTUnwrap(store.messages(for: agent.id).last)
+        store.markSaved(messageID: reply.id, agentID: agent.id, path: "inbox/nota.md")
+        XCTAssertFalse(store.canAskAgain(agent.id))
+    }
+
+    func testPicturesAreKeptAsFilesAndGoWithTheirConversation() async throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        let agent = hired(store)
+        let picture = Attachment(name: "foto.jpg", text: "", truncated: false, image: Data([0xFF, 0xD8, 0xFF]))
+        let note = Attachment(name: "nota.md", text: "conteúdo", truncated: false)
+        let conversation = try XCTUnwrap(store.send("Vê isto", attachments: [picture, note], to: agent.id, config: config))
+        try await waitUntilIdle(store, agent.id)
+
+        let question = try XCTUnwrap(store.messages(for: agent.id).first)
+        XCTAssertEqual(question.attachments, ["foto.jpg", "nota.md"])
+        XCTAssertTrue(question.fullText.contains("conteúdo"))
+        let name = try XCTUnwrap(question.images?.first)
+        let file = store.pictureURL(name, agentID: agent.id)
+        XCTAssertEqual(try Data(contentsOf: file), Data([0xFF, 0xD8, 0xFF]))
+
+        // The picture is found again after a restart, and leaves with its conversation.
+        let reopened = AgentStore(folder: folder.appendingPathComponent("data"))
+        XCTAssertEqual(reopened.messages(for: agent.id).first?.images, [name])
+        reopened.deleteConversation(conversation, agentID: agent.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testSearchLooksInEveryAgentAndIgnoresAccents() async throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        let first = hired(store)
+        let second = hired(store, name: "Scribe")
+        store.send("Como preparo a migração da base de dados?", to: first.id, config: config)
+        store.send("Lembra-me do almoço", to: second.id, config: config)
+        try await waitUntilIdle(store, first.id)
+        try await waitUntilIdle(store, second.id)
+
+        let hits = store.search("MIGRACAO")
+        XCTAssertEqual(hits.map(\.agentID), [first.id])
+        XCTAssertTrue(hits[0].snippet.contains("migração"))
+        // What the agents answered is searched too.
+        XCTAssertEqual(Set(store.search("fresh").map(\.agentID)), [first.id, second.id])
+        XCTAssertTrue(store.search("  ").isEmpty)
+        XCTAssertTrue(store.search("inexistente").isEmpty)
+
+        let long = String(repeating: "antes ", count: 60) + "agulha" + String(repeating: " depois", count: 60)
+        let snippet = AgentStore.snippet(of: long, around: "agulha")
+        XCTAssertTrue(snippet.contains("agulha"))
+        XCTAssertTrue(snippet.hasPrefix("…") && snippet.hasSuffix("…"))
+        XCTAssertLessThan(snippet.count, 150)
+    }
+
+    func testAFailedSecondAnswerLeavesTheFirstOneThere() async throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        let agent = hired(store)
+        store.send("Olá", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+
+        var broken = config!
+        broken.claudePath = nil
+        store.retry(agent.id, config: broken)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.messages(for: agent.id).map(\.role), [.user, .agent, .error])
+        XCTAssertEqual(store.messages(for: agent.id)[1].text, "fresh")
+
+        // The session it belonged to is back too, so the conversation goes on from where it was.
+        store.retry(agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        store.send("E agora?", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.messages(for: agent.id).map(\.text), ["Olá", "fresh", "E agora?", "resumed"])
+    }
+
+    func testAskingAgainSendsThePictureAgainAndRefusesWithoutIt() async throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        let agent = hired(store)
+        let picture = Attachment(name: "foto.jpg", text: "", truncated: false, image: Data([0xFF, 0xD8, 0xFF]))
+        store.send("Vê isto", attachments: [picture], to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        store.retry(agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        XCTAssertEqual(store.messages(for: agent.id).map(\.role), [.user, .agent])
+
+        let name = try XCTUnwrap(store.messages(for: agent.id).first?.images?.first)
+        try FileManager.default.removeItem(at: store.pictureURL(name, agentID: agent.id))
+        store.retry(agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        // The answer there was stays, with a line saying why there is no new one.
+        XCTAssertEqual(store.messages(for: agent.id).map(\.role), [.user, .agent, .error])
+        store.retry(agent.id, config: config)
+        XCTAssertEqual(store.messages(for: agent.id).count, 3)
+    }
+
+    func testAnAnswerThatWroteNotesIsNotThrownAwayByTryingAgain() async throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        let agent = hired(store)
+        store.send("Olá", to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        let reply = try XCTUnwrap(store.messages(for: agent.id).last)
+        store.markSaved(messageID: reply.id, agentID: agent.id, path: "inbox/nota.md")
+        XCTAssertFalse(store.canRetry(agent.id))
+        store.retry(agent.id, config: config)
+        XCTAssertEqual(store.messages(for: agent.id).last?.savedPath, "inbox/nota.md")
+    }
+
+    func testPicturesLeaveWithTheirAgentAndOddNamesPointNowhere() async throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        let agent = hired(store)
+        let picture = Attachment(name: "foto.jpg", text: "", truncated: false, image: Data([0xFF, 0xD8, 0xFF]))
+        store.send("Vê isto", attachments: [picture], to: agent.id, config: config)
+        try await waitUntilIdle(store, agent.id)
+        let name = try XCTUnwrap(store.messages(for: agent.id).first?.images?.first)
+        let file = store.pictureURL(name, agentID: agent.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(store.pictureURL("..", agentID: agent.id).lastPathComponent, "missing.jpg")
+        XCTAssertEqual(store.pictureURL("../../agents.json", agentID: agent.id).lastPathComponent, "missing.jpg")
+
+        store.delete(agent)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path))
+    }
+
+    func testAnImportedRoutineWithNoDaysRunsEveryDay() throws {
+        let store = AgentStore(folder: folder.appendingPathComponent("data"))
+        var agent = Agent.blank()
+        agent.name = "Scout"
+        agent.routine = Routine(enabled: true, hour: 9, minute: 0, prompt: "x", weekdays: [])
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        XCTAssertNil(try XCTUnwrap(store.importAgent(from: try encoder.encode(agent))).routine?.weekdays)
+        agent.routine?.weekdays = [9, 2, 2]
+        XCTAssertEqual(try XCTUnwrap(store.importAgent(from: try encoder.encode(agent))).routine?.weekdays, [2])
+    }
+}

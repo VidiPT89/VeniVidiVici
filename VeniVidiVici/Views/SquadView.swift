@@ -329,7 +329,11 @@ private struct AgentCard: View {
                         Chip(text: settings.t("new reply", "resposta nova"), symbol: "sparkles", tint: Theme.gold)
                             .padding(10)
                     } else if agent.routine?.isReady == true, let routine = agent.routine {
-                        Chip(text: String(format: "%02d:%02d", routine.hour, routine.minute), symbol: "alarm.fill", tint: Theme.accent)
+                        Chip(
+                            text: String(format: "%02d:%02d", routine.hour, routine.minute) + ((routine.weekdays ?? []).isEmpty ? "" : " · \(routine.weekdays?.count ?? 0)/7"),
+                            symbol: "alarm.fill",
+                            tint: Theme.accent
+                        )
                             .padding(10)
                     }
                 }

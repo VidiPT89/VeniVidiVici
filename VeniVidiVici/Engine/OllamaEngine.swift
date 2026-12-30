@@ -135,6 +135,11 @@ enum OllamaEngine {
                         }
                     }
 
+                    if !request.images.isEmpty,
+                       await canSeePictures(model: request.agent.model, at: request.config.ollamaURL) == false {
+                        throw EngineError.cannotSeePictures(request.agent.model)
+                    }
+
                     var urlRequest = URLRequest(url: url)
                     urlRequest.httpMethod = "POST"
                     urlRequest.timeoutInterval = 600
@@ -143,7 +148,7 @@ enum OllamaEngine {
                     urlRequest.httpBody = try JSONSerialization.data(withJSONObject: [
                         "model": request.agent.model,
                         "stream": true,
-                        "messages": conversation,
+                        "messages": body(conversation, images: request.images),
                         "options": ["num_ctx": contextSize(for: conversation)],
                     ] as [String: Any])
 
@@ -167,6 +172,34 @@ enum OllamaEngine {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    /// The messages as Ollama takes them, with the pictures on the latest one.
+    static func body(_ messages: [[String: String]], images: [Data]) -> [[String: Any]] {
+        var body: [[String: Any]] = messages
+        if !images.isEmpty, !body.isEmpty {
+            body[body.count - 1]["images"] = images.map { $0.base64EncodedString() }
+        }
+        return body
+    }
+
+    /// Whether the model takes pictures. Nil when Ollama does not say.
+    static func canSeePictures(model: String, at address: String) async -> Bool? {
+        guard let url = baseURL(address)?.appendingPathComponent("api/show"),
+              let body = try? JSONSerialization.data(withJSONObject: ["model": model]) else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 5
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
+        return parseCanSeePictures(data)
+    }
+
+    static func parseCanSeePictures(_ data: Data) -> Bool? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let capabilities = object["capabilities"] as? [String] else { return nil }
+        return capabilities.contains("vision")
     }
 
     /// Room for the conversation: more when files were attached, so they are not cut silently.

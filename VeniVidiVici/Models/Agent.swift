@@ -67,21 +67,29 @@ struct Agent: Identifiable, Codable, Equatable {
     }
 }
 
-/// A message the agent sends itself once a day, while the app is open.
+/// A message the agent sends itself once a day, on the days chosen, while the app is open.
 struct Routine: Codable, Equatable {
     var enabled = false
     var hour = 9
     var minute = 0
     var prompt = ""
     var lastRun: Date?
+    /// The days it runs on, as calendar weekdays (1 is Sunday). Nil means every day.
+    var weekdays: [Int]?
+
+    /// True when the routine runs on the day of `date`.
+    func runs(on date: Date, calendar: Calendar = .current) -> Bool {
+        guard let weekdays, !weekdays.isEmpty else { return true }
+        return weekdays.contains(calendar.component(.weekday, from: date))
+    }
 
     var isReady: Bool {
         enabled && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Due when today's time has passed and it has not run today yet.
+    /// Due when today is one of its days, the time has passed and it has not run today yet.
     func isDue(now: Date, calendar: Calendar = .current) -> Bool {
-        guard isReady,
+        guard isReady, runs(on: now, calendar: calendar),
               let scheduled = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: now),
               now >= scheduled else { return false }
         if let lastRun, calendar.isDate(lastRun, inSameDayAs: now) { return false }
@@ -108,6 +116,8 @@ struct ChatMessage: Identifiable, Codable, Equatable {
     var attachments: [String]?
     /// The content of those files, as it was handed to the engine.
     var attachmentText: String?
+    /// Pictures attached to this message: names of the files kept in the app's own folder.
+    var images: [String]?
 
     /// What the engine receives: the attached files followed by the message.
     var fullText: String {

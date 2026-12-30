@@ -43,6 +43,9 @@ struct MainView: View {
         .sheet(isPresented: $navigation.showingSettings) {
             SettingsView()
         }
+        .sheet(isPresented: $navigation.showingSearch) {
+            SearchView()
+        }
         .confirmationDialog(
             settings.t("Delete \(navigation.deleting?.name ?? "")?", "Apagar \(navigation.deleting?.name ?? "")?"),
             isPresented: Binding(get: { navigation.deleting != nil }, set: { if !$0 { navigation.deleting = nil } }),
@@ -118,6 +121,21 @@ private struct Sidebar: View {
                 Text(settings.t("Round table", "Mesa redonda"))
                     .font(Theme.body(13.5, weight: .semibold))
                 Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 3)
+
+            SidebarRow(isSelected: false, action: { navigation.showingSearch = true }) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13, weight: .bold))
+                    .frame(width: 30, height: 30)
+                    .foregroundStyle(Theme.accent)
+                Text(settings.t("Search", "Procurar"))
+                    .font(Theme.body(13.5, weight: .semibold))
+                Spacer()
+                Text("⌘F")
+                    .font(Theme.label(10.5))
+                    .foregroundStyle(Theme.muted)
             }
             .padding(.horizontal, 10)
             .padding(.top, 3)

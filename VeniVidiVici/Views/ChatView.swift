@@ -15,6 +15,7 @@ struct ChatView: View {
     @State private var dropTargeted = false
     @State private var showingHistory = false
     @State private var showingWrites = false
+    @State private var pasteMonitor: Any?
     @FocusState private var composerFocused: Bool
 
     private var conversation: Conversation { store.conversation(for: agent.id) }
@@ -55,7 +56,15 @@ struct ChatView: View {
             }
             return true
         }
-        .onAppear { composerFocused = true }
+        .onAppear {
+            composerFocused = true
+            takeHandover()
+            watchPaste()
+        }
+        .onDisappear {
+            if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
+            pasteMonitor = nil
+        }
         #if DEBUG
         .task {
             // Opens a popover straight away, for checking the interface while developing.
@@ -171,7 +180,7 @@ struct ChatView: View {
                 .foregroundStyle(Theme.muted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)
-            Text(settings.t("Drop a note or a PDF here to hand it over.", "Larga aqui uma nota ou um PDF para lho entregar."))
+            Text(settings.t("Drop a note, a PDF or a picture here to hand it over.", "Larga aqui uma nota, um PDF ou uma imagem para lha entregar."))
                 .font(Theme.label(10.5))
                 .foregroundStyle(Theme.muted.opacity(0.75))
             Spacer()
@@ -234,13 +243,13 @@ struct ChatView: View {
             if !attachments.isEmpty || attachmentProblem {
                 FlowLayout(spacing: 6) {
                     ForEach(attachments) { file in
-                        AttachmentChip(name: file.name, truncated: file.truncated) {
+                        AttachmentChip(name: file.name, truncated: file.truncated, isPicture: file.image != nil) {
                             attachments.removeAll { $0.id == file.id }
                             attachmentProblem = false
                         }
                     }
                     if attachmentProblem {
-                        Text(settings.t("Only text files and PDFs can be attached, five at most.", "Só dá para anexar ficheiros de texto e PDF, no máximo cinco."))
+                        Text(settings.t("Only text files, PDFs and pictures can be attached, five at most.", "Só dá para anexar ficheiros de texto, PDF e imagens, no máximo cinco."))
                             .font(Theme.body(11.5))
                             .foregroundStyle(Theme.gold)
                             .padding(.vertical, 4)
@@ -254,7 +263,7 @@ struct ChatView: View {
                         .frame(width: 20, height: 22)
                 }
                 .buttonStyle(SoftButtonStyle())
-                .help(settings.t("Attach notes or PDFs", "Anexar notas ou PDF"))
+                .help(settings.t("Attach notes, PDFs or pictures. A copied screenshot can be pasted.", "Anexar notas, PDF ou imagens. Uma captura de ecrã copiada pode ser colada."))
                 .accessibilityLabel(settings.t("Attach files", "Anexar ficheiros"))
                 .padding(.bottom, 3)
 
@@ -332,9 +341,50 @@ struct ChatView: View {
     private func attach(_ urls: [URL]) {
         Task {
             let loaded = await Task.detached { urls.compactMap { Attachment.load($0) } }.value
-            let room = max(0, Attachment.maximumCount - attachments.count)
-            if loaded.count < urls.count || loaded.count > room { attachmentProblem = true }
-            attachments += loaded.prefix(room)
+            add(loaded, outOf: urls.count)
+        }
+    }
+
+    private func add(_ loaded: [Attachment], outOf wanted: Int) {
+        let room = max(0, Attachment.maximumCount - attachments.count)
+        if loaded.count < wanted || loaded.count > room { attachmentProblem = true }
+        attachments += loaded.prefix(room)
+    }
+
+    /// An answer another agent was asked to pass on arrives as a file, in a conversation of its own.
+    private func takeHandover() {
+        guard let handover = navigation.handover, handover.agentID == agent.id else { return }
+        navigation.handover = nil
+        store.startNewConversation(agent.id)
+        add([handover.attachment], outOf: 1)
+    }
+
+    /// Pasting copied files or a copied picture attaches them. Text is pasted as always.
+    private func watchPaste() {
+        guard pasteMonitor == nil else { return }
+        let name = settings.t("Pasted picture", "Imagem colada") + ".jpg"
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Caps Lock and the like do not count; only the main window with nothing over it does.
+            guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+                  event.charactersIgnoringModifiers?.lowercased() == "v",
+                  let window = event.window,
+                  window.identifier?.rawValue.hasPrefix(MenuBarSquad.windowID) == true,
+                  window.attachedSheet == nil else { return event }
+            // Key events arrive on the main thread.
+            let attaching = MainActor.assumeIsolated {
+                guard composerFocused, let pasted = Attachment.pasted(from: .general) else { return false }
+                Task {
+                    // Reading the files can take a while, or wait on a macOS privacy prompt.
+                    let loaded = await Task.detached { Attachment.load(pasted, pictureName: name) }.value
+                    if case .files(let urls) = pasted {
+                        add(loaded, outOf: urls.count)
+                    } else {
+                        add(loaded, outOf: 1)
+                    }
+                }
+                return true
+            }
+            return attaching ? nil : event
         }
     }
 }
@@ -342,12 +392,13 @@ struct ChatView: View {
 private struct AttachmentChip: View {
     let name: String
     let truncated: Bool
+    let isPicture: Bool
     let remove: () -> Void
     @EnvironmentObject private var settings: AppSettings
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: "doc.text.fill").font(.system(size: 10, weight: .bold))
+            Image(systemName: isPicture ? "photo.fill" : "doc.text.fill").font(.system(size: 10, weight: .bold))
             Text(name).font(Theme.label(10.5)).lineLimit(1).truncationMode(.middle)
             if truncated {
                 Text(settings.t("first part only", "só o início"))
@@ -637,12 +688,22 @@ private struct MessageRow: View {
 
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var store: AgentStore
+    @EnvironmentObject private var navigation: Navigation
     @State private var hovering = false
     @State private var copied = false
     @State private var saveFailed = false
 
     private var streaming: Bool {
         isLast && store.isRunningHere(agent.id)
+    }
+
+    /// `-previewActions YES` shows the buttons under each answer without the pointer over it.
+    private var alwaysShowsActions: Bool {
+        #if DEBUG
+        return UserDefaults.standard.bool(forKey: "previewActions")
+        #else
+        return false
+        #endif
     }
 
     var body: some View {
@@ -659,6 +720,13 @@ private struct MessageRow: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    if let pictures = message.images, !pictures.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(pictures, id: \.self) { name in
+                                PictureThumbnail(url: store.pictureURL(name, agentID: agent.id))
+                            }
+                        }
+                    }
                     ForEach(message.attachments ?? [], id: \.self) { name in
                         Chip(text: name, symbol: "paperclip", tint: Theme.accent)
                     }
@@ -677,7 +745,7 @@ private struct MessageRow: View {
                     if !streaming {
                         notes
                         actions
-                            .opacity(hovering || message.savedPath != nil || saveFailed ? 1 : 0)
+                            .opacity(hovering || message.savedPath != nil || saveFailed || alwaysShowsActions ? 1 : 0)
                     }
                 }
                 Spacer(minLength: 40)
@@ -688,7 +756,7 @@ private struct MessageRow: View {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
                 Text(message.text).textSelection(.enabled)
-                if isLast, !store.isRunning(agent.id) {
+                if isLast, store.canRetry(agent.id) {
                     Spacer(minLength: 8)
                     Button(settings.t("Try again", "Tentar de novo")) {
                         store.retry(agent.id, config: settings.engineConfig)
@@ -744,6 +812,45 @@ private struct MessageRow: View {
             }
             .buttonStyle(MiniButtonStyle())
 
+            if isLast, store.canAskAgain(agent.id) {
+                Button {
+                    store.retry(agent.id, config: settings.engineConfig)
+                } label: {
+                    Label(settings.t("Ask again", "Perguntar de novo"), systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(MiniButtonStyle())
+                .help(settings.t("Replaces this answer with a new one.", "Troca esta resposta por uma nova."))
+            }
+
+            let others = store.agents.filter { $0.id != agent.id }
+            if !others.isEmpty {
+                Menu {
+                    ForEach(others) { other in
+                        Button(other.name) {
+                            navigation.handover = Handover(
+                                agentID: other.id,
+                                attachment: Attachment(
+                                    name: BrainVault.slug(agent.name) + ".md",
+                                    text: String(message.text.prefix(Attachment.limit)),
+                                    truncated: message.text.count > Attachment.limit
+                                )
+                            )
+                            navigation.selectedAgentID = other.id
+                        }
+                    }
+                } label: {
+                    Label(settings.t("Pass to…", "Passar a…"), systemImage: "arrowshape.turn.up.right")
+                }
+                .menuStyle(.button)
+                .buttonStyle(MiniButtonStyle())
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(settings.t(
+                    "Opens a new conversation with another agent, with this answer attached.",
+                    "Abre uma conversa nova com outro agent, com esta resposta anexada."
+                ))
+            }
+
             if agent.brainAccess == .readWrite, settings.vaultExists {
                 if let path = message.savedPath {
                     NoteChip(path: path, symbol: "checkmark.circle.fill", tint: Theme.mint)
@@ -776,6 +883,39 @@ private struct MessageRow: View {
             }
         }
         .padding(.leading, 4)
+    }
+}
+
+/// A picture sent with a message. A click opens it.
+private struct PictureThumbnail: View {
+    let url: URL
+    @EnvironmentObject private var settings: AppSettings
+    @State private var picture: NSImage?
+
+    var body: some View {
+        Button {
+            NSWorkspace.shared.open(url)
+        } label: {
+            Group {
+                if let picture {
+                    Image(nsImage: picture).resizable().scaledToFill()
+                } else {
+                    Theme.surface
+                }
+            }
+            .frame(width: 96, height: 72)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.border))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(settings.t("Attached picture", "Imagem anexada"))
+        .help(settings.t("Open the picture", "Abrir a imagem"))
+        .task {
+            let url = url
+            let data = await Task.detached { try? Data(contentsOf: url) }.value
+            picture = data.flatMap(NSImage.init(data:))
+        }
     }
 }
 

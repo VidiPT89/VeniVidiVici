@@ -214,7 +214,7 @@ struct AgentEditorView: View {
                 }
             }
 
-            field(settings.t("Daily routine", "Rotina diária"), hint: settings.t("Something it does by itself, once a day.", "Algo que faz sozinho, uma vez por dia.")) {
+            field(settings.t("Routine", "Rotina"), hint: settings.t("Something it does by itself, on the days you choose.", "Algo que faz sozinho, nos dias que escolheres.")) {
                 routineEditor
             }
         }
@@ -246,16 +246,17 @@ struct AgentEditorView: View {
                 }
             }
             if routine.wrappedValue.enabled {
+                weekdayRow
                 TextEditor(text: routine.prompt)
                     .font(Theme.body(13.5))
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .frame(height: 70)
                     .card(cornerRadius: 10)
-                    .accessibilityLabel(settings.t("What to do every day", "O que fazer todos os dias"))
+                    .accessibilityLabel(settings.t("What to do on those days", "O que fazer nesses dias"))
                 Text(settings.t(
-                    "Write what it should do every day. It runs in a conversation of its own, at that time or as soon as you open the app afterwards. The app has to be running; the window can be closed.",
-                    "Escreve o que deve fazer todos os dias. Corre numa conversa própria, a essa hora ou logo que abras a app depois dela. A app tem de estar a correr; a janela pode estar fechada."
+                    "Write what it should do. It runs in a conversation of its own, on the days chosen, at that time or as soon as you open the app later that day. The app has to be running; the window can be closed.",
+                    "Escreve o que deve fazer. Corre numa conversa própria, nos dias escolhidos, a essa hora ou logo que abras a app mais tarde nesse dia. A app tem de estar a correr; a janela pode estar fechada."
                 ))
                 .font(Theme.body(12))
                 .foregroundStyle(Theme.muted)
@@ -263,6 +264,45 @@ struct AgentEditorView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: routine.wrappedValue.enabled)
+    }
+
+    /// The days the routine runs on, starting on the first day of the week of the chosen language.
+    private var weekdayRow: some View {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = settings.language.locale
+        let first = settings.language == .pt ? 2 : 1
+        let days = (0..<7).map { (first - 1 + $0) % 7 + 1 }
+        let chosen = Set(routine.wrappedValue.weekdays ?? Array(1...7))
+        return HStack(spacing: 5) {
+            ForEach(days, id: \.self) { day in
+                let selected = chosen.contains(day)
+                Button {
+                    var next = chosen
+                    if selected { next.remove(day) } else { next.insert(day) }
+                    // A routine with no day left would never run: the last day stays.
+                    guard !next.isEmpty else { return }
+                    routine.wrappedValue.weekdays = next.count == 7 ? nil : next.sorted()
+                } label: {
+                    // Portuguese has no short names of its own here: the first three letters do.
+                    Text(String(calendar.standaloneWeekdaySymbols[day - 1].prefix(3)))
+                        .font(Theme.label(10.5))
+                        .foregroundStyle(selected ? Theme.onAccent : Theme.text)
+                        .frame(width: 40, height: 26)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(selected ? Theme.accent : Theme.surface)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(selected ? .clear : Theme.border)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(calendar.standaloneWeekdaySymbols[day - 1])
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
     }
 
     @ViewBuilder
