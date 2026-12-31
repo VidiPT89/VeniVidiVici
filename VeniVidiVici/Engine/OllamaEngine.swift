@@ -8,8 +8,9 @@ enum OllamaEngine {
         return URL(string: trimmed)
     }
 
-    /// Names of the installed models that can chat. Throws when Ollama is not running.
-    static func installedModels(at address: String) async throws -> [String] {
+    /// Names of the installed models: the ones that can chat, and the ones that turn text into vectors.
+    /// Throws when Ollama is not running.
+    static func models(at address: String) async throws -> (chat: [String], embedding: [String]) {
         guard let url = baseURL(address)?.appendingPathComponent("api/tags") else {
             throw EngineError.ollamaUnreachable(address)
         }
@@ -17,20 +18,33 @@ enum OllamaEngine {
         request.timeoutInterval = 3
         do {
             let (data, _) = try await URLSession.shared.data(for: request)
-            return parseModels(data)
+            return (parseModels(data), parseEmbeddingModels(data))
         } catch {
             throw EngineError.ollamaUnreachable(address)
         }
+    }
+
+    static func installedModels(at address: String) async throws -> [String] {
+        try await models(at: address).chat
     }
 
     static func parseModels(_ data: Data) -> [String] {
         modelNames(data).filter { !isEmbedding($0) }
     }
 
-    /// The first installed model that turns text into vectors, when there is one.
-    static func parseEmbeddingModel(_ data: Data) -> String? {
-        modelNames(data).first(where: isEmbedding)
+    static func parseEmbeddingModels(_ data: Data) -> [String] {
+        modelNames(data).filter(isEmbedding)
     }
+
+    /// The model that turns notes into vectors: the one chosen in Settings while it is installed,
+    /// otherwise one that knows many languages, otherwise the first there is.
+    static func embeddingModel(among installed: [String], chosen: String) -> String? {
+        if installed.contains(chosen) { return chosen }
+        return installed.first { $0.lowercased().contains(manyLanguages) } ?? installed.first
+    }
+
+    /// Measured on notes in Portuguese, this model found the right note far more often than a smaller one made for English.
+    static let manyLanguages = "bge-m3"
 
     /// Models that turn text into vectors and cannot hold a conversation.
     static func isEmbedding(_ name: String) -> Bool {
@@ -42,14 +56,6 @@ enum OllamaEngine {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let models = object["models"] as? [[String: Any]] else { return [] }
         return models.compactMap { $0["name"] as? String }.sorted()
-    }
-
-    static func embeddingModel(at address: String) async -> String? {
-        guard let url = baseURL(address)?.appendingPathComponent("api/tags") else { return nil }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 3
-        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
-        return parseEmbeddingModel(data)
     }
 
     /// One vector per text. Nil when the model could not be reached or answered something else.
@@ -83,7 +89,8 @@ enum OllamaEngine {
     ) async -> [BrainVault.Excerpt] {
         let address = request.config.ollamaURL
         let question = request.question ?? request.userText
-        if let model = await embeddingModel(at: address),
+        let installed = (try? await models(at: address))?.embedding ?? []
+        if let model = embeddingModel(among: installed, chosen: request.config.embeddingModel),
            let found = await excerptsByMeaning(
                question: question,
                vaultPath: vaultPath,
@@ -123,7 +130,7 @@ enum OllamaEngine {
         let ranked = BrainIndex.rank(
             question: asked.map { Float($0) },
             vectors: vectors,
-            wordScores: BrainVault.wordScores(query: question, vaultPath: vaultPath, folders: folders),
+            push: BrainVault.wordPush(terms: terms, notes: notes),
             limit: 5
         )
         let places = Dictionary(notes.map { ($0.path, $0.url) }, uniquingKeysWith: { first, _ in first })

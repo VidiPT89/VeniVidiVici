@@ -71,6 +71,11 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(ollamaURL, forKey: Keys.ollamaURL) }
     }
 
+    /// The Ollama model that finds notes by meaning. Empty lets the app choose among the installed ones.
+    @Published var embeddingModel: String {
+        didSet { defaults.set(embeddingModel, forKey: Keys.embeddingModel) }
+    }
+
     /// Shows the squad in the menu bar, so it stays at hand with the window closed.
     @Published var menuBarIcon: Bool {
         didSet { defaults.set(menuBarIcon, forKey: Keys.menuBarIcon) }
@@ -138,6 +143,7 @@ final class AppSettings: ObservableObject {
         globalShortcut = defaults.bool(forKey: Keys.globalShortcut)
         claudePath = defaults.string(forKey: Keys.claudePath) ?? ""
         ollamaURL = defaults.string(forKey: Keys.ollamaURL) ?? "http://localhost:11434"
+        embeddingModel = defaults.string(forKey: Keys.embeddingModel) ?? ""
         menuBarIcon = defaults.object(forKey: Keys.menuBarIcon) as? Bool ?? true
         refreshVault(guessing: defaults.string(forKey: Keys.vaultPath) == nil)
     }
@@ -197,6 +203,7 @@ final class AppSettings: ObservableObject {
             vaultPath: vaultExists ? vaultPath : nil,
             claudePath: ClaudeEngine.locateExecutable(override: claudePath),
             ollamaURL: ollamaURL,
+            embeddingModel: embeddingModel,
             language: language
         )
     }
@@ -214,6 +221,7 @@ final class AppSettings: ObservableObject {
         static let vaultPath = "vaultPath"
         static let claudePath = "claudePath"
         static let ollamaURL = "ollamaURL"
+        static let embeddingModel = "embeddingModel"
         static let menuBarIcon = "menuBarIcon"
         static let withoutNotes = "withoutNotes"
         static let notifications = "notifications"

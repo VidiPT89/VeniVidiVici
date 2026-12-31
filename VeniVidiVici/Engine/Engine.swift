@@ -6,6 +6,8 @@ struct EngineConfig {
     /// Nil when Claude Code is not installed.
     var claudePath: String?
     var ollamaURL: String
+    /// The model chosen to find notes by meaning. Empty lets the app choose.
+    var embeddingModel = ""
     var language: AppLanguage
 }
 

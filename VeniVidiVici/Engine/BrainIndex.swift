@@ -23,11 +23,10 @@ actor BrainIndex {
         var vectors: [Data]
     }
 
-    /// A note to hand over, and the part of it closest to the question. No part when the note
-    /// was chosen for its words.
+    /// A note to hand over, and the part of it closest to the question.
     struct Pick: Equatable {
         let path: String
-        let part: Int?
+        let part: Int
     }
 
     /// Above this many notes the index is not built: the first pass would take too long.
@@ -187,12 +186,12 @@ actor BrainIndex {
     }
 
     /// What is handed over of a note: all of it when short, otherwise the part that was picked.
-    /// When that part has none of the question's words and the note has them elsewhere, or when
-    /// no part was picked, it is the passage around those words. A very short part comes with its neighbour.
-    static func passage(from text: String, part: Int?, terms: [String]) -> String {
+    /// When that part has none of the question's words and the note has them elsewhere, it is the
+    /// passage around those words. A very short part comes with its neighbour.
+    static func passage(from text: String, part: Int, terms: [String]) -> String {
         guard text.count > partLength else { return text }
         let parts = parts(of: text)
-        guard let part, parts.indices.contains(part) else { return BrainVault.passage(from: text, terms: terms) }
+        guard parts.indices.contains(part) else { return BrainVault.passage(from: text, terms: terms) }
         if !terms.isEmpty {
             let picked = BrainVault.fold(parts[part])
             if !terms.contains(where: { picked.contains($0) }) {
@@ -273,16 +272,17 @@ actor BrainIndex {
         return Double(dot / (leftLength.squareRoot() * rightLength.squareRoot()))
     }
 
-    /// The notes to hand over, best first: closest in meaning by their closest part, with shared words as a small push.
+    /// How much the question's rare words weigh next to meaning.
+    static let wordWeight = 0.1
+
+    /// The notes to hand over, best first: closest in meaning by their closest part, with the question's rare words as a small push.
     /// No note is left out for scoring low: how far apart scores fall depends on the model and the language.
-    /// The note that shares most words with the question always has a place: parts do not cover a very long note to its end.
     static func rank(
         question: [Float],
         vectors: [String: [[Float]]],
-        wordScores: [String: Int],
+        push: [String: Double],
         limit: Int
     ) -> [Pick] {
-        let best = Double(wordScores.values.max() ?? 0)
         var scored: [(path: String, part: Int, score: Double)] = []
         for (path, parts) in vectors {
             var closest = 0
@@ -295,17 +295,9 @@ actor BrainIndex {
                 }
             }
             guard !parts.isEmpty else { continue }
-            let words = best > 0 ? 0.08 * Double(wordScores[path] ?? 0) / best : 0
-            scored.append((path, closest, most + words))
+            scored.append((path, closest, most + wordWeight * (push[path] ?? 0)))
         }
         scored.sort { $0.score == $1.score ? $0.path < $1.path : $0.score > $1.score }
-        var chosen = scored.prefix(limit).map { Pick(path: $0.path, part: $0.part) }
-        let wordiest = wordScores
-            .filter { $0.value > 0 && vectors[$0.key] != nil }
-            .max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
-        if let wordiest, limit > 1, chosen.count == limit, !chosen.contains(where: { $0.path == wordiest }) {
-            chosen[chosen.count - 1] = Pick(path: wordiest, part: nil)
-        }
-        return chosen
+        return scored.prefix(limit).map { Pick(path: $0.path, part: $0.part) }
     }
 }

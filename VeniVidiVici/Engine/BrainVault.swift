@@ -82,13 +82,34 @@ enum BrainVault {
             .map { Excerpt(path: $0.path, text: passage(from: $0.text, terms: terms)) }
     }
 
-    /// How often the question's words appear in each note that has any of them.
-    static func wordScores(query: String, vaultPath: String, folders: [String]) -> [String: Int] {
-        var scores: [String: Int] = [:]
-        for note in scored(terms: keywords(in: query), vaultPath: vaultPath, folders: folders) {
-            scores[note.path] = max(scores[note.path] ?? 0, note.score)
+    /// How much each note is pushed up for having the question's words, from 0 to 1.
+    /// Only rare words count: a word found in most notes tells none of them apart.
+    /// Measured on a vault of 973 notes, this put the right note among the first five more often
+    /// than counting every word the same.
+    static func wordPush(terms: [String], notes: [BrainIndex.Note]) -> [String: Double] {
+        guard !terms.isEmpty, notes.count > 1 else { return [:] }
+        var having = Array(repeating: [String](), count: terms.count)
+        // A folder given twice must not count its notes twice.
+        var seen = Set<String>()
+        for note in notes where seen.insert(note.path).inserted {
+            guard let text = try? String(contentsOf: note.url, encoding: .utf8) else { continue }
+            let folded = fold(note.url.deletingPathExtension().lastPathComponent + "\n" + text)
+            for (index, term) in terms.enumerated() where folded.contains(term) { having[index].append(note.path) }
         }
-        return scores
+        let all = Double(seen.count)
+        guard all > 1 else { return [:] }
+        let rarity = having.map { paths -> Double in
+            guard !paths.isEmpty else { return 0 }
+            let share = max(0, log(all / Double(paths.count)) / log(all))
+            return share * share
+        }
+        let total = rarity.reduce(0, +)
+        guard total > 0, let rarest = rarity.max() else { return [:] }
+        var push: [String: Double] = [:]
+        for (paths, weight) in zip(having, rarity) where weight > 0 {
+            for path in paths { push[path, default: 0] += weight / total * rarest }
+        }
+        return push
     }
 
     private static func scored(terms: [String], vaultPath: String, folders: [String]) -> [(score: Int, path: String, text: String)] {

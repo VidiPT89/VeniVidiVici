@@ -508,8 +508,44 @@ final class SemanticSearchTests: XCTestCase {
         XCTAssertNil(OllamaEngine.parseEmbeddings(data, expected: 3))
         XCTAssertNil(OllamaEngine.parseEmbeddings(Data(#"{"error":"no"}"#.utf8), expected: 1))
         let tags = Data(#"{"models":[{"name":"gemma:latest"},{"name":"nomic-embed-text:latest"}]}"#.utf8)
-        XCTAssertEqual(OllamaEngine.parseEmbeddingModel(tags), "nomic-embed-text:latest")
-        XCTAssertNil(OllamaEngine.parseEmbeddingModel(Data(#"{"models":[{"name":"gemma:latest"}]}"#.utf8)))
+        XCTAssertEqual(OllamaEngine.parseEmbeddingModels(tags), ["nomic-embed-text:latest"])
+        XCTAssertEqual(OllamaEngine.parseEmbeddingModels(Data(#"{"models":[{"name":"gemma:latest"}]}"#.utf8)), [])
+    }
+
+    func testTheModelThatFindsNotesIsTheChosenOneWhileInstalledAndOtherwiseOneThatKnowsManyLanguages() {
+        let installed = ["all-minilm:latest", "bge-m3:latest", "nomic-embed-text:latest"]
+        XCTAssertEqual(OllamaEngine.embeddingModel(among: installed, chosen: ""), "bge-m3:latest")
+        XCTAssertEqual(OllamaEngine.embeddingModel(among: installed, chosen: "nomic-embed-text:latest"), "nomic-embed-text:latest")
+        // A model chosen earlier and removed since does not leave the agents without meaning.
+        XCTAssertEqual(OllamaEngine.embeddingModel(among: installed, chosen: "gone:latest"), "bge-m3:latest")
+        XCTAssertEqual(OllamaEngine.embeddingModel(among: ["nomic-embed-text:latest", "all-minilm:latest"], chosen: ""), "nomic-embed-text:latest")
+        XCTAssertNil(OllamaEngine.embeddingModel(among: [], chosen: "bge-m3:latest"))
+    }
+
+    func testOnlyRareWordsPushANoteUp() throws {
+        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-push-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: vault) }
+        // "projeto" is in every note, "bacalhau" in one, and "farol" in one note's name only.
+        for index in 0..<8 { try "Notas do projeto \(index).".write(to: vault.appendingPathComponent("n\(index).md"), atomically: true, encoding: .utf8) }
+        try "Receita de bacalhau para o projeto.".write(to: vault.appendingPathComponent("receita.md"), atomically: true, encoding: .utf8)
+        try "Lançamento do projeto.".write(to: vault.appendingPathComponent("Farol.md"), atomically: true, encoding: .utf8)
+        let notes = BrainVault.notes(vaultPath: vault.path, folders: [])
+        XCTAssertEqual(notes.count, 10)
+
+        let common = BrainVault.wordPush(terms: ["projeto"], notes: notes)
+        XCTAssertTrue(common.isEmpty, "a word every note has tells none apart")
+
+        let rare = BrainVault.wordPush(terms: ["projeto", "bacalhau"], notes: notes)
+        XCTAssertEqual(Array(rare.keys), ["receita.md"])
+        XCTAssertEqual(rare["receita.md"] ?? 0, 1, accuracy: 0.0001)
+
+        let named = BrainVault.wordPush(terms: ["farol"], notes: notes)
+        XCTAssertEqual(Array(named.keys), ["Farol.md"])
+        XCTAssertTrue(BrainVault.wordPush(terms: [], notes: notes).isEmpty)
+        XCTAssertTrue(BrainVault.wordPush(terms: ["inexistente"], notes: notes).isEmpty)
+        // The same notes handed over twice, as with a focus folder given twice, weigh the same.
+        XCTAssertEqual(BrainVault.wordPush(terms: ["projeto", "bacalhau"], notes: notes + notes), rare)
     }
 
     func testPathsAreSeenFromTheVault() {
@@ -1669,24 +1705,21 @@ final class BrainIndexTests: XCTestCase {
         XCTAssertEqual(BrainIndex.cosine([1, 0], [1]), 0)
 
         let vectors: [String: [[Float]]] = ["a.md": [[1, 0]], "b.md": [[1, 0]], "c.md": [[0, 1]]]
-        func paths(_ wordScores: [String: Int], _ limit: Int) -> [String] {
-            BrainIndex.rank(question: [1, 0], vectors: vectors, wordScores: wordScores, limit: limit).map(\.path)
+        func paths(_ push: [String: Double], _ limit: Int) -> [String] {
+            BrainIndex.rank(question: [1, 0], vectors: vectors, push: push, limit: limit).map(\.path)
         }
-        // Same meaning: the note that shares words comes first, and meaning still beats words.
-        XCTAssertEqual(paths(["b.md": 3], 5), ["b.md", "a.md", "c.md"])
-        XCTAssertEqual(paths(["c.md": 3], 5), ["a.md", "b.md", "c.md"])
+        // Same meaning: the note that has the question's rare words comes first, and meaning still beats words.
+        XCTAssertEqual(paths(["b.md": 1], 5), ["b.md", "a.md", "c.md"])
+        XCTAssertEqual(paths(["c.md": 1], 5), ["a.md", "b.md", "c.md"])
         XCTAssertEqual(paths([:], 1), ["a.md"])
-        // The note with most of the question's words always has a place, for the passage around those words.
-        XCTAssertEqual(
-            BrainIndex.rank(question: [1, 0], vectors: vectors, wordScores: ["c.md": 3], limit: 2),
-            [BrainIndex.Pick(path: "a.md", part: 0), BrainIndex.Pick(path: "c.md", part: nil)]
-        )
+        // Words alone do not buy a place: measured, a note forced in for its words was never the right one.
+        XCTAssertEqual(paths(["c.md": 1], 2), ["a.md", "b.md"])
     }
 
     func testALongNoteCountsByItsClosestPart() {
         let vectors: [String: [[Float]]] = ["longa.md": [[0, 1], [0, 1], [1, 0]], "curta.md": [[0.6, 0.8]]]
         XCTAssertEqual(
-            BrainIndex.rank(question: [1, 0], vectors: vectors, wordScores: [:], limit: 2),
+            BrainIndex.rank(question: [1, 0], vectors: vectors, push: [:], limit: 2),
             [BrainIndex.Pick(path: "longa.md", part: 2), BrainIndex.Pick(path: "curta.md", part: 0)]
         )
     }
@@ -1722,7 +1755,7 @@ final class BrainIndexTests: XCTestCase {
         // What is handed over: the part picked, or the whole note when it is short.
         XCTAssertEqual(BrainIndex.passage(from: note, part: 1, terms: []), parts[1])
         XCTAssertEqual(BrainIndex.passage(from: "curta", part: 3, terms: []), "curta")
-        XCTAssertTrue(BrainIndex.passage(from: note, part: nil, terms: ["sofa"]).contains("sofá"))
+        XCTAssertTrue(BrainIndex.passage(from: note, part: 99, terms: ["sofa"]).contains("sofá"))
         // The part picked has none of the question's words and the note has them further on: the words win.
         XCTAssertTrue(BrainIndex.passage(from: note, part: 0, terms: ["sofa"]).contains("sofá"))
         XCTAssertEqual(BrainIndex.passage(from: note, part: 0, terms: ["girafa"]), parts[0])

@@ -39,7 +39,7 @@
 - ✅ Routines: an agent can do one thing by itself at a set time, every day or on the weekdays you choose, while the app is running, even with the window closed
 - ✅ The squad in the menu bar: who is working, who has an answer waiting, and one click to open any agent
 - ✅ Optional opening at login, notifications when an agent answers in the background, and a shortcut (`⌃⌥⌘V`) to bring the app to the front from anywhere
-- ✅ Ollama agents find notes by meaning across the whole vault when an embedding model such as `nomic-embed-text` is installed, even when the note shares no word with the question, and receive the passage of a long note that answers it
+- ✅ Ollama agents find notes by meaning across the whole vault when an embedding model such as `bge-m3` is installed, even when the note shares no word with the question, and receive the passage of a long note that answers it
 - ✅ Duplicate, export and import agents as files
 - ✅ **Save to brain** files any answer in the vault's `inbox/`, never replacing an existing note
 - ✅ Agents cannot run commands, browse the web, leave the vault, or touch its hidden folders, scripts and rules
@@ -115,7 +115,7 @@ The first time an agent reads a vault that lives on the Desktop or in Documents,
 
 When the vault has a `CLAUDE.md` or `AGENTS.md` at its root, agents with access receive it as the rules to follow.
 
-With an embedding model installed in Ollama (`ollama pull nomic-embed-text`), the first question to an Ollama agent starts reading every note once, to learn what each is about; the conversation shows how far it has gone. The reading goes on in the background, even if you stop the answer, and its progress is saved as it goes. A question waits up to 25 seconds for it and otherwise is answered from shared words meanwhile. After that only new and changed notes are read. Long notes are read in parts, up to ten of about 1,200 characters each, so the agent gets the part that answers and not just how the note begins. Vaults above 5,000 notes keep to shared words. How well meaning is matched depends on the embedding model and on the language of the notes.
+With an embedding model installed in Ollama (`ollama pull bge-m3`), the first question to an Ollama agent starts reading every note once, to learn what each is about; the conversation shows how far it has gone. The reading goes on in the background, even if you stop the answer, and its progress is saved as it goes. A question waits up to 25 seconds for it and otherwise is answered from shared words meanwhile. After that only new and changed notes are read. Long notes are read in parts, up to ten of about 1,200 characters each, so the agent gets the part that answers and not just how the note begins. Vaults above 5,000 notes keep to shared words. How well meaning is matched depends on the embedding model and on the language of the notes. On a vault of 973 notes, mostly in Portuguese, with 160 test questions, `bge-m3` put the right note among the five handed over in 104, and `nomic-embed-text` in 59. With more than one embedding model installed, the app uses `bge-m3` when it is there; **Settings** shows which one is in use and lets you choose another. Changing the model reads the notes again, once.
 
 ### Safety
 

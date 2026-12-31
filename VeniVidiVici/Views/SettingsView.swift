@@ -5,6 +5,7 @@ struct SettingsView: View {
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
     @State private var ollamaStatus: OllamaStatus = .checking
+    @State private var embeddingModels: [String] = []
     @State private var createFailed = false
     @State private var shortcutFailed = false
     @State private var checkingUpdate = false
@@ -201,6 +202,7 @@ struct SettingsView: View {
                                             : settings.t("Running, \(count) models available.", "A correr, \(count) modelos disponíveis."),
                                         badText: settings.t("Running, but with no model. Pull one to use local models.", "A correr, mas sem modelos. Instala um para usar modelos locais.")
                                     )
+                                    meaning
                                 }
                             }
                         }
@@ -251,6 +253,9 @@ struct SettingsView: View {
                 }
                 .padding(24)
             }
+            #if DEBUG
+            .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "previewBottom") ? .bottom : .top)
+            #endif
         }
         .frame(width: 560, height: 680)
         .background(Theme.background)
@@ -281,11 +286,61 @@ struct SettingsView: View {
         .font(Theme.body(12))
     }
 
+    /// Which model finds notes by meaning for the local agents, or how to get one.
+    @ViewBuilder private var meaning: some View {
+        if let inUse = OllamaEngine.embeddingModel(among: embeddingModels, chosen: settings.embeddingModel) {
+            HStack(spacing: 8) {
+                Text(settings.t("Finds notes by meaning with", "Encontra notas pelo sentido com"))
+                    .font(Theme.body(12))
+                    .foregroundStyle(Theme.muted)
+                Picker("", selection: $settings.embeddingModel) {
+                    Text(settings.t("Automatic", "Automático")).tag("")
+                    ForEach(embeddingModels, id: \.self) { Text($0).tag($0) }
+                    // A model chosen earlier and since removed still shows, so the choice can be seen and changed.
+                    if !settings.embeddingModel.isEmpty, !embeddingModels.contains(settings.embeddingModel) {
+                        Text(settings.embeddingModel).tag(settings.embeddingModel)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityLabel(settings.t("Model that finds notes by meaning", "Modelo que encontra notas pelo sentido"))
+            }
+            if settings.embeddingModel != inUse {
+                Text(settings.t("In use: \(inUse)", "Em uso: \(inUse)"))
+                    .font(Theme.label(11))
+                    .foregroundStyle(Theme.muted)
+            }
+            if !inUse.lowercased().contains(OllamaEngine.manyLanguages) {
+                Text(embeddingModels.contains { $0.lowercased().contains(OllamaEngine.manyLanguages) }
+                    ? settings.t(
+                        "For notes that are not in English, bge-m3 finds the right one far more often.",
+                        "Para notas que não estão em inglês, o bge-m3 encontra a certa muito mais vezes."
+                    )
+                    : settings.t(
+                        "For notes that are not in English, bge-m3 finds the right one far more often: ollama pull bge-m3",
+                        "Para notas que não estão em inglês, o bge-m3 encontra a certa muito mais vezes: ollama pull bge-m3"
+                    ))
+                .font(Theme.body(12))
+                .foregroundStyle(Theme.muted)
+                .textSelection(.enabled)
+            }
+        } else {
+            Text(settings.t(
+                "Local agents find notes by shared words. To find them by meaning: ollama pull bge-m3",
+                "Os agents locais encontram notas por palavras em comum. Para as encontrarem pelo sentido: ollama pull bge-m3"
+            ))
+            .font(Theme.body(12))
+            .foregroundStyle(Theme.muted)
+            .textSelection(.enabled)
+        }
+    }
+
     private func checkOllama() async {
         ollamaStatus = .checking
         do {
-            let models = try await OllamaEngine.installedModels(at: settings.ollamaURL)
-            ollamaStatus = .online(models.count)
+            let models = try await OllamaEngine.models(at: settings.ollamaURL)
+            embeddingModels = models.embedding
+            ollamaStatus = .online(models.chat.count)
         } catch {
             ollamaStatus = .offline
         }
