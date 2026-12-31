@@ -14,7 +14,7 @@ enum Sandbox {
     static func folder(for pass: Data) -> (url: URL, renewed: Data?)? {
         var stale = false
         guard let url = try? URL(
-            resolvingBookmarkData: pass, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale
+            resolvingBookmarkData: pass, options: [.withSecurityScope, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &stale
         ) else { return nil }
         return (url, stale ? self.pass(to: url) : nil)
     }

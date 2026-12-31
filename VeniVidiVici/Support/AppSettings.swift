@@ -169,13 +169,22 @@ final class AppSettings: ObservableObject {
         self.defaults = defaults
         language = AppLanguage(rawValue: defaults.string(forKey: Keys.language) ?? "") ?? .en
         appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
-        vaultPath = defaults.string(forKey: Keys.vaultPath) ?? ""
-        if Sandbox.on {
+        let saved = defaults.string(forKey: Keys.vaultPath) ?? ""
+        if !Sandbox.on {
+            vaultPath = saved
+        } else if let last = AppSettings.reopen(defaults) {
             // Only a folder the owner handed over can be read: the path alone opens nothing.
-            let last = AppSettings.reopen(defaults)
-            granted = last?.open == true ? last?.folder : nil
-            passPath = last?.folder.path
-            vaultPath = passPath ?? ""
+            granted = last.open ? last.folder : nil
+            passPath = last.folder.path
+            vaultPath = last.folder.path
+            // The folder may have been moved or renamed since: the path shown follows it.
+            if last.folder.path != saved { defaults.set(last.folder.path, forKey: Keys.vaultPath) }
+        } else if defaults.data(forKey: Keys.vaultPass) != nil {
+            // The folder is away, as on a disk that is not plugged in: it stays chosen and is looked for again.
+            passPath = saved
+            vaultPath = saved
+        } else {
+            vaultPath = ""
         }
         withoutNotes = defaults.bool(forKey: Keys.withoutNotes)
         notifications = defaults.bool(forKey: Keys.notifications)
@@ -220,6 +229,15 @@ final class AppSettings: ObservableObject {
 
     /// Looks for the chosen folder now, off the main thread.
     func checkVault() async {
+        if Sandbox.on, granted == nil, !vaultPath.isEmpty, let back = AppSettings.reopen(defaults) {
+            // The folder that was away is back, perhaps under another path.
+            if back.open { granted = back.folder }
+            if back.folder.path != vaultPath {
+                passPath = back.folder.path
+                vaultPath = back.folder.path
+                return
+            }
+        }
         let path = vaultPath
         let found = await Task.detached { AppSettings.isFolder(path) }.value
         guard path == vaultPath else { return }

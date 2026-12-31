@@ -216,7 +216,11 @@ struct VeniVidiViciApp: App {
                 .disabled(navigation.showingSplash || navigation.hasSheet)
             }
             CommandGroup(replacing: .help) {
-                Link(settings.t("VeniVidiVici on GitHub", "VeniVidiVici no GitHub"), destination: UpdateCheck.project)
+                if Sandbox.on {
+                    Link(settings.t("VeniVidiVici Website", "Site do VeniVidiVici"), destination: Credits.site)
+                } else {
+                    Link(settings.t("VeniVidiVici on GitHub", "VeniVidiVici no GitHub"), destination: UpdateCheck.project)
+                }
             }
         }
 

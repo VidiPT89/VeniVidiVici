@@ -26,7 +26,10 @@ enum BrainFolder {
         panel.nameFieldStringValue = "SecondBrain"
         panel.prompt = settings.t("Create", "Criar")
         panel.canCreateDirectories = true
-        panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        // In the sandbox "Documents" is a folder hidden inside the app's own container: the panel chooses the place.
+        if !Sandbox.on {
+            panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        }
         guard panel.runModal() == .OK, let url = panel.url else { return true }
         do {
             try BrainStarter.create(at: url, portuguese: settings.language == .pt)

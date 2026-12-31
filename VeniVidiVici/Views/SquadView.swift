@@ -8,7 +8,7 @@ struct SquadView: View {
     @State private var appeared = false
     @State private var importNote: String?
     @State private var createFailed = false
-    /// True when neither Claude Code nor Ollama can answer. Nil until both were looked for.
+    /// True when no engine this copy of the app can use is able to answer. Nil until both were looked for.
     @State private var noEngine: Bool?
 
     private let columns = [GridItem(.adaptive(minimum: 230, maximum: 320), spacing: 18)]
