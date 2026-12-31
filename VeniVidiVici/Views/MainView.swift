@@ -178,6 +178,17 @@ private struct Sidebar: View {
             }
 
             VStack(spacing: 10) {
+                if store.setAside > 0 {
+                    Label(
+                        store.setAside == 1
+                            ? settings.t("1 agent could not be read and was left out. The squad as it was is kept in the app's folder.", "1 agent não se conseguiu ler e ficou de fora. O esquadrão como estava ficou guardado na pasta da app.")
+                            : settings.t("\(store.setAside) agents could not be read and were left out. The squad as it was is kept in the app's folder.", "\(store.setAside) agents não se conseguiram ler e ficaram de fora. O esquadrão como estava ficou guardado na pasta da app."),
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(Theme.body(11.5))
+                    .foregroundStyle(Theme.gold)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
                 if store.saveFailed {
                     Label(
                         settings.t("Could not save. Check the disk: what you do now may be lost.", "Não consegui gravar. Vê o disco: o que fizeres agora pode perder-se."),

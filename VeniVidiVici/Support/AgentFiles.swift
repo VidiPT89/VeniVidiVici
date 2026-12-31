@@ -17,7 +17,9 @@ enum AgentFiles {
     }
 
     /// Returns how many agents were added, or nil when the user cancelled.
-    static func importAgents(store: AgentStore, settings: AppSettings) -> Int? {
+    /// How many agents were added, and the names of those that asked to change notes and came in reading only.
+    /// Nil when nothing was chosen.
+    static func importAgents(store: AgentStore, settings: AppSettings) -> (added: Int, lowered: [String])? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = true
@@ -25,12 +27,14 @@ enum AgentFiles {
         panel.prompt = settings.t("Import", "Importar")
         guard panel.runModal() == .OK else { return nil }
         var added = 0
+        var lowered: [String] = []
         for url in panel.urls {
-            if let data = try? Data(contentsOf: url), store.importAgent(from: data) != nil {
+            if let data = try? Data(contentsOf: url), let imported = store.importAgent(from: data) {
                 added += 1
+                if imported.lowered { lowered.append(imported.agent.name) }
             }
         }
-        return added
+        return (added, lowered)
     }
 }
 

@@ -182,10 +182,17 @@ struct SquadView: View {
 
             HStack(spacing: 10) {
                 Button {
-                    guard let added = AgentFiles.importAgents(store: store, settings: settings) else { return }
-                    importNote = added == 0
+                    // What was said about the last import says nothing of this one.
+                    importNote = nil
+                    guard let result = AgentFiles.importAgents(store: store, settings: settings) else { return }
+                    let names = result.lowered.joined(separator: ", ")
+                    importNote = result.added == 0
                         ? settings.t("That file is not an agent.", "Esse ficheiro não é um agent.")
-                        : nil
+                        : result.lowered.isEmpty ? nil
+                        : settings.t(
+                            "Imported reading only: \(names). Read the instructions before allowing changes to notes.",
+                            "Importado só a ler: \(names). Lê as instruções antes de deixares alterar notas."
+                        )
                 } label: {
                     Label(settings.t("Import agent…", "Importar agent…"), systemImage: "square.and.arrow.down")
                 }

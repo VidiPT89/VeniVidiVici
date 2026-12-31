@@ -45,6 +45,8 @@ final class AgentStore: ObservableObject {
     @Published private(set) var celebrating: Set<UUID> = []
     /// True when the latest attempt to save agents or conversations failed, as with a full disk.
     @Published private(set) var saveFailed = false
+    /// How many agents of the squad file could not be read this time. The file as it was is kept beside it.
+    @Published private(set) var setAside = 0
     /// Agents with a finished reply the user has not looked at yet.
     @Published private(set) var unread: Set<UUID> = [] {
         didSet {
@@ -196,22 +198,33 @@ final class AgentStore: ObservableObject {
         return try? encoder().encode(portable)
     }
 
+    /// An agent that came from a file, and whether it asked to change notes and was not allowed to.
+    struct Imported {
+        let agent: Agent
+        let lowered: Bool
+    }
+
     /// Adds the agent described by an exported file. Returns nil when the file is not an agent.
     @discardableResult
-    func importAgent(from data: Data) -> Agent? {
+    func importAgent(from data: Data) -> Imported? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard var agent = try? decoder.decode(Agent.self, from: data) else { return nil }
         agent.id = UUID()
         agent.createdAt = Date()
-        // A file from someone else never starts working by itself, and never points outside the vault.
+        // A file from someone else never starts working by itself, never points outside the vault,
+        // and never changes notes before whoever imported it has read what it is told to do.
         agent.routine?.enabled = false
         agent.routine?.lastRun = nil
+        let lowered = agent.brainAccess == .readWrite
+        if lowered { agent.brainAccess = .read }
+        // The model's name is handed to the engine as it is: it must look like a name.
+        if agent.model.hasPrefix("-") || agent.model.contains(where: \.isWhitespace) { agent.model = "" }
         agent.folders = agent.folders.filter { !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("/") }
         let days = Set(agent.routine?.weekdays ?? []).filter { (1...7).contains($0) }
         agent.routine?.weekdays = days.isEmpty || days.count == 7 ? nil : days.sorted()
         save(agent)
-        return agent
+        return Imported(agent: agent, lowered: lowered)
     }
 
     // MARK: Conversations
@@ -771,6 +784,15 @@ final class AgentStore: ObservableObject {
             .appendingPathComponent(id.uuidString + ".json")
     }
 
+    /// An agent of the squad file, or nothing in its place when it cannot be read.
+    private struct Readable: Decodable {
+        let agent: Agent?
+
+        init(from decoder: Decoder) throws {
+            agent = try? Agent(from: decoder)
+        }
+    }
+
     private func load() {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -779,8 +801,19 @@ final class AgentStore: ObservableObject {
                 agents = saved
             } else {
                 // A squad file that cannot be read is set aside, so the next save does not wipe it.
+                // The agents in it that can be read stay: one that cannot does not hide the others.
                 let aside = folder.appendingPathComponent("agents-unreadable-\(Int(Date().timeIntervalSince1970)).json")
-                try? FileManager.default.moveItem(at: agentsURL, to: aside)
+                let entries = (try? decoder.decode([Readable].self, from: data)) ?? []
+                let readable = entries.compactMap(\.agent)
+                // Only with the copy made: without it, saving would lose for good the agent that could not be read.
+                if !readable.isEmpty, (try? FileManager.default.copyItem(at: agentsURL, to: aside)) != nil {
+                    agents = readable
+                    setAside = entries.count - readable.count
+                    // Saved at once, so the copy is made this one time and not at every launch.
+                    persistAgents()
+                } else {
+                    try? FileManager.default.moveItem(at: agentsURL, to: aside)
+                }
             }
         }
         for agent in agents {

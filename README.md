@@ -127,6 +127,7 @@ With an embedding model installed in Ollama (`ollama pull bge-m3`), the first qu
 - Before an agent changes an existing note, the app copies it to its own folder. **Earlier version**, next to the note in the answer, shows that copy in the Finder or puts it back after you confirm; the version it replaces is kept as a copy too.
 - Quitting the app stops any agent that is still working.
 - Deleting an agent removes it and its conversations from the app. Notes stay untouched.
+- An imported agent arrives with its routine off and reading only, even if its file asked to change notes: you decide after reading its instructions.
 - Attached files are read by the app and handed over as text, or as a scaled-down copy for pictures. The agent gets no access to the place they came from.
 
 ### Where data is kept

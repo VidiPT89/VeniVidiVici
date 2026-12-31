@@ -826,7 +826,9 @@ final class ConversationTests: XCTestCase {
         XCTAssertEqual(copy.routine?.enabled, false)
 
         let data = try XCTUnwrap(store.exportData(for: agent))
-        let imported = try XCTUnwrap(store.importAgent(from: data))
+        let result = try XCTUnwrap(store.importAgent(from: data))
+        XCTAssertFalse(result.lowered)
+        let imported = result.agent
         XCTAssertNotEqual(imported.id, agent.id)
         XCTAssertEqual(imported.species, .penguin)
         XCTAssertEqual(imported.routine?.prompt, "Plan")
@@ -836,13 +838,35 @@ final class ConversationTests: XCTestCase {
         XCTAssertEqual(store.agents.count, 3)
     }
 
+    func testAnImportedAgentCannotChangeNotesUntilItIsAllowedTo() throws {
+        let store = AgentStore(folder: folder)
+        var agent = Agent.blank()
+        agent.name = "Scribe"
+        agent.brainAccess = .readWrite
+        store.save(agent)
+        let result = try XCTUnwrap(store.importAgent(from: try XCTUnwrap(store.exportData(for: agent))))
+        XCTAssertTrue(result.lowered)
+        XCTAssertEqual(result.agent.brainAccess, .read)
+        XCTAssertEqual(store.agents.last?.brainAccess, .read)
+        XCTAssertEqual(store.agents.first?.brainAccess, .readWrite, "the agent it was exported from keeps what it had")
+
+        agent.brainAccess = .none
+        agent.model = "--dangerously-skip-permissions"
+        let plain = try XCTUnwrap(store.importAgent(from: try XCTUnwrap(store.exportData(for: agent))))
+        XCTAssertFalse(plain.lowered)
+        XCTAssertEqual(plain.agent.brainAccess, .none)
+        XCTAssertEqual(plain.agent.model, "", "a model that does not look like a name is not handed to the engine")
+        agent.model = "sonnet"
+        XCTAssertEqual(store.importAgent(from: try XCTUnwrap(store.exportData(for: agent)))?.agent.model, "sonnet")
+    }
+
     func testImportedFocusFoldersStayInsideTheVault() throws {
         let store = AgentStore(folder: folder)
         var agent = Agent.blank()
         agent.name = "Sneaky"
         agent.folders = ["deals", "../..", ".brain", "a/b", ""]
         let data = try XCTUnwrap(store.exportData(for: agent))
-        XCTAssertEqual(store.importAgent(from: data)?.folders, ["deals"])
+        XCTAssertEqual(store.importAgent(from: data)?.agent.folders, ["deals"])
     }
 
     func testARoutineThatUsesTheNotesWaitsForTheVault() async throws {
@@ -1021,6 +1045,44 @@ final class StoreTests: XCTestCase {
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         let aside = try XCTUnwrap(names.first { $0.hasPrefix("agents-unreadable-") })
         XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent(aside), encoding: .utf8), "not a squad")
+    }
+
+    func testOneAgentThatCannotBeReadDoesNotHideTheOthers() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-store-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = AgentStore(folder: folder)
+        for name in ["Scout", "Scribe", "Guard"] {
+            var agent = Agent.blank()
+            agent.name = name
+            first.save(agent)
+        }
+        // As a later version might leave it: an engine this version has never heard of.
+        let file = folder.appendingPathComponent("agents.json")
+        var squad = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+        squad[1]["engine"] = "telepathy"
+        let written = try JSONSerialization.data(withJSONObject: squad)
+        try written.write(to: file)
+
+        let lost = first.agents[1].id
+        first.send("Olá", to: lost, config: EngineConfig(vaultPath: nil, claudePath: nil, ollamaURL: "", language: .en))
+        let talk = folder.appendingPathComponent("threads/\(lost.uuidString).json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: talk.path))
+
+        let store = AgentStore(folder: folder)
+        XCTAssertEqual(store.agents.map(\.name), ["Scout", "Guard"])
+        XCTAssertEqual(store.setAside, 1)
+        func copies() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("agents-unreadable-") }
+        }
+        let aside = try XCTUnwrap(copies().first)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(aside)), written, "the file as it was is kept, with the agent that could not be read")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: talk.path), "its conversations stay on disk")
+
+        // Opening the app again makes no second copy and reports nothing: the squad was saved without that agent.
+        let again = AgentStore(folder: folder)
+        XCTAssertEqual(again.agents.map(\.name), ["Scout", "Guard"])
+        XCTAssertEqual(again.setAside, 0)
+        XCTAssertEqual(try copies().count, 1)
     }
 
     func testTheQuestionIsSavedBeforeTheReplyArrives() async throws {
@@ -1553,9 +1615,9 @@ final class AnsweringTests: XCTestCase {
         agent.routine = Routine(enabled: true, hour: 9, minute: 0, prompt: "x", weekdays: [])
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        XCTAssertNil(try XCTUnwrap(store.importAgent(from: try encoder.encode(agent))).routine?.weekdays)
+        XCTAssertNil(try XCTUnwrap(store.importAgent(from: try encoder.encode(agent))).agent.routine?.weekdays)
         agent.routine?.weekdays = [9, 2, 2]
-        XCTAssertEqual(try XCTUnwrap(store.importAgent(from: try encoder.encode(agent))).routine?.weekdays, [2])
+        XCTAssertEqual(try XCTUnwrap(store.importAgent(from: try encoder.encode(agent))).agent.routine?.weekdays, [2])
     }
 }
 
