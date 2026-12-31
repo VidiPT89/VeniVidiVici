@@ -156,10 +156,12 @@ struct AgentEditorView: View {
 
             field(settings.t("Engine", "Motor")) {
                 VStack(alignment: .leading, spacing: 10) {
-                    OptionRow(
-                        options: EngineKind.allCases.map { ($0, $0.displayName, $0 == .claude ? "terminal.fill" : "cpu.fill") },
-                        selection: Binding(get: { agent.engine }, set: { setEngine($0) })
-                    )
+                    if EngineKind.available.count > 1 {
+                        OptionRow(
+                            options: EngineKind.available.map { ($0, $0.displayName, $0 == .claude ? "terminal.fill" : "cpu.fill") },
+                            selection: Binding(get: { agent.engine }, set: { setEngine($0) })
+                        )
+                    }
                     engineDetail
                 }
             }
@@ -447,6 +449,8 @@ struct AgentEditorView: View {
     }
 
     private func loadOptions() async {
+        // An agent made for an engine this copy of the app cannot use is moved to one it can.
+        if !EngineKind.available.contains(agent.engine) { setEngine(.preferred) }
         if settings.vaultExists {
             let path = settings.vaultPath
             vaultFolders = await Task.detached { BrainVault.topLevelFolders(vaultPath: path) }.value

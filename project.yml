@@ -26,6 +26,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
+        ITSAppUsesNonExemptEncryption: false
         NSHumanReadableCopyright: "© 2026 David Arsénio Martins"
         NSDesktopFolderUsageDescription: "VeniVidiVici reads and writes notes in your Second Brain folder."
         NSDocumentsFolderUsageDescription: "VeniVidiVici reads and writes notes in your Second Brain folder."

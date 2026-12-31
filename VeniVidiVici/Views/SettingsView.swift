@@ -167,13 +167,15 @@ struct SettingsView: View {
 
                     section(settings.t("Engines", "Motores"), symbol: "cpu.fill") {
                         VStack(alignment: .leading, spacing: 14) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Claude Code").font(Theme.body(13.5, weight: .bold)).foregroundStyle(Theme.text)
-                                status(
-                                    ok: settings.engineConfig.claudePath != nil,
-                                    okText: settings.engineConfig.claudePath ?? "",
-                                    badText: settings.t("Not found. Install Claude Code and sign in from the Terminal.", "Não encontrado. Instala o Claude Code e inicia sessão no Terminal.")
-                                )
+                            if EngineKind.available.contains(.claude) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Claude Code").font(Theme.body(13.5, weight: .bold)).foregroundStyle(Theme.text)
+                                    status(
+                                        ok: settings.engineConfig.claudePath != nil,
+                                        okText: settings.engineConfig.claudePath ?? "",
+                                        badText: settings.t("Not found. Install Claude Code and sign in from the Terminal.", "Não encontrado. Instala o Claude Code e inicia sessão no Terminal.")
+                                    )
+                                }
                             }
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Ollama").font(Theme.body(13.5, weight: .bold)).foregroundStyle(Theme.text)
@@ -222,31 +224,34 @@ struct SettingsView: View {
                                     CreditLink(label: Credits.siteLabel, symbol: "globe", url: Credits.site)
                                     CreditLink(label: Credits.githubLabel, symbol: "chevron.left.forwardslash.chevron.right", url: Credits.github)
                                 }
-                                HStack(spacing: 10) {
-                                    Button(settings.t("Check for updates", "Procurar atualizações")) {
-                                        checkingUpdate = true
-                                        Task {
-                                            update = await UpdateCheck.run(current: version)
-                                            checkingUpdate = false
+                                // The App Store brings its own updates.
+                                if !Sandbox.on {
+                                    HStack(spacing: 10) {
+                                        Button(settings.t("Check for updates", "Procurar atualizações")) {
+                                            checkingUpdate = true
+                                            Task {
+                                                update = await UpdateCheck.run(current: version)
+                                                checkingUpdate = false
+                                            }
+                                        }
+                                        .buttonStyle(SoftButtonStyle())
+                                        .disabled(checkingUpdate)
+                                        switch update {
+                                        case .upToDate:
+                                            Text(settings.t("You have the latest version.", "Tens a versão mais recente."))
+                                                .font(Theme.body(12)).foregroundStyle(Theme.muted)
+                                        case .newer(let found):
+                                            Link(settings.t("Version \(found) is out", "Saiu a versão \(found)"), destination: UpdateCheck.page)
+                                                .font(Theme.body(12, weight: .semibold))
+                                        case .failed:
+                                            Text(settings.t("Could not reach GitHub.", "Não foi possível chegar ao GitHub."))
+                                                .font(Theme.body(12)).foregroundStyle(Theme.gold)
+                                        case nil:
+                                            EmptyView()
                                         }
                                     }
-                                    .buttonStyle(SoftButtonStyle())
-                                    .disabled(checkingUpdate)
-                                    switch update {
-                                    case .upToDate:
-                                        Text(settings.t("You have the latest version.", "Tens a versão mais recente."))
-                                            .font(Theme.body(12)).foregroundStyle(Theme.muted)
-                                    case .newer(let found):
-                                        Link(settings.t("Version \(found) is out", "Saiu a versão \(found)"), destination: UpdateCheck.page)
-                                            .font(Theme.body(12, weight: .semibold))
-                                    case .failed:
-                                        Text(settings.t("Could not reach GitHub.", "Não foi possível chegar ao GitHub."))
-                                            .font(Theme.body(12)).foregroundStyle(Theme.gold)
-                                    case nil:
-                                        EmptyView()
-                                    }
+                                    .padding(.top, 2)
                                 }
-                                .padding(.top, 2)
                             }
                         }
                     }

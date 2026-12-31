@@ -40,12 +40,44 @@ final class AppSettings: ObservableObject {
     }
 
     /// Folder of the Second Brain (an Obsidian-style vault of Markdown notes).
+    /// A folder the owner picks goes through `connect`, so the sandboxed app keeps its way in.
     @Published var vaultPath: String {
         didSet {
             defaults.set(vaultPath, forKey: Keys.vaultPath)
+            if vaultPath != passPath { release() }
             if !vaultPath.isEmpty, withoutNotes { withoutNotes = false }
             refreshVault()
         }
+    }
+
+    /// The folder the sandboxed app was let into, for as long as it is the Second Brain, and the path its pass is for.
+    private var granted: URL?
+    private var passPath: String?
+
+    /// Makes a folder the owner chose in a panel the Second Brain. In the sandbox the way in is kept
+    /// for the next time the app opens.
+    func connect(_ folder: URL) {
+        if Sandbox.on {
+            release()
+            defaults.set(Sandbox.pass(to: folder), forKey: Keys.vaultPass)
+            passPath = folder.path
+            if folder.startAccessingSecurityScopedResource() { granted = folder }
+        }
+        vaultPath = folder.path
+    }
+
+    private func release() {
+        granted?.stopAccessingSecurityScopedResource()
+        granted = nil
+        passPath = nil
+        defaults.removeObject(forKey: Keys.vaultPass)
+    }
+
+    /// The folder the sandboxed app was let into last time, opened again. Nil when there was none or it is gone.
+    private static func reopen(_ defaults: UserDefaults) -> (folder: URL, open: Bool)? {
+        guard let pass = defaults.data(forKey: Keys.vaultPass), let found = Sandbox.folder(for: pass) else { return nil }
+        if let renewed = found.renewed { defaults.set(renewed, forKey: Keys.vaultPass) }
+        return (found.url, found.url.startAccessingSecurityScopedResource())
     }
 
     /// The owner chose to use the agents with no Second Brain at all, so nothing keeps asking for one.
@@ -138,6 +170,13 @@ final class AppSettings: ObservableObject {
         language = AppLanguage(rawValue: defaults.string(forKey: Keys.language) ?? "") ?? .en
         appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
         vaultPath = defaults.string(forKey: Keys.vaultPath) ?? ""
+        if Sandbox.on {
+            // Only a folder the owner handed over can be read: the path alone opens nothing.
+            let last = AppSettings.reopen(defaults)
+            granted = last?.open == true ? last?.folder : nil
+            passPath = last?.folder.path
+            vaultPath = passPath ?? ""
+        }
         withoutNotes = defaults.bool(forKey: Keys.withoutNotes)
         notifications = defaults.bool(forKey: Keys.notifications)
         globalShortcut = defaults.bool(forKey: Keys.globalShortcut)
@@ -145,7 +184,7 @@ final class AppSettings: ObservableObject {
         ollamaURL = defaults.string(forKey: Keys.ollamaURL) ?? "http://localhost:11434"
         embeddingModel = defaults.string(forKey: Keys.embeddingModel) ?? ""
         menuBarIcon = defaults.object(forKey: Keys.menuBarIcon) as? Bool ?? true
-        refreshVault(guessing: defaults.string(forKey: Keys.vaultPath) == nil)
+        refreshVault(guessing: !Sandbox.on && defaults.string(forKey: Keys.vaultPath) == nil)
     }
 
     /// Picks the text for the current language.
@@ -201,7 +240,7 @@ final class AppSettings: ObservableObject {
     var engineConfig: EngineConfig {
         EngineConfig(
             vaultPath: vaultExists ? vaultPath : nil,
-            claudePath: ClaudeEngine.locateExecutable(override: claudePath),
+            claudePath: Sandbox.on ? nil : ClaudeEngine.locateExecutable(override: claudePath),
             ollamaURL: ollamaURL,
             embeddingModel: embeddingModel,
             language: language
@@ -219,6 +258,7 @@ final class AppSettings: ObservableObject {
         static let language = "language"
         static let appearance = "appearance"
         static let vaultPath = "vaultPath"
+        static let vaultPass = "vaultPass"
         static let claudePath = "claudePath"
         static let ollamaURL = "ollamaURL"
         static let embeddingModel = "embeddingModel"

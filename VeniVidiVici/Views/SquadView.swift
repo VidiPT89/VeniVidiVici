@@ -139,18 +139,25 @@ struct SquadView: View {
             Label(settings.t("No engine to make agents answer", "Não há motor para os agents responderem"), systemImage: "exclamationmark.triangle.fill")
                 .font(Theme.body(15, weight: .bold))
                 .foregroundStyle(Theme.gold)
-            Text(settings.t(
-                "Agents answer through Claude Code (installed and signed in from the Terminal) or through Ollama (running, with a model pulled). Neither was found on this Mac.",
-                "Os agents respondem através do Claude Code (instalado e com sessão iniciada no Terminal) ou do Ollama (a correr, com um modelo instalado). Nenhum foi encontrado neste Mac."
-            ))
+            Text(EngineKind.available.contains(.claude)
+                ? settings.t(
+                    "Agents answer through Claude Code (installed and signed in from the Terminal) or through Ollama (running, with a model pulled). Neither was found on this Mac.",
+                    "Os agents respondem através do Claude Code (instalado e com sessão iniciada no Terminal) ou do Ollama (a correr, com um modelo instalado). Nenhum foi encontrado neste Mac."
+                )
+                : settings.t(
+                    "Agents answer through Ollama, a free app that runs models on this Mac, with nothing leaving it. Install it, open it and pull a model, for example with: ollama pull gemma3",
+                    "Os agents respondem através do Ollama, uma app gratuita que corre modelos neste Mac, sem nada sair dele. Instala-o, abre-o e descarrega um modelo, por exemplo com: ollama pull gemma3"
+                ))
             .font(Theme.body(13.5))
             .foregroundStyle(Theme.muted)
             .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
-                Link(destination: URL(string: "https://claude.com/claude-code")!) {
-                    Label("Claude Code", systemImage: "arrow.up.right")
+                if EngineKind.available.contains(.claude) {
+                    Link(destination: URL(string: "https://claude.com/claude-code")!) {
+                        Label("Claude Code", systemImage: "arrow.up.right")
+                    }
+                    .buttonStyle(SoftButtonStyle())
                 }
-                .buttonStyle(SoftButtonStyle())
                 Link(destination: URL(string: "https://ollama.com")!) {
                     Label("Ollama", systemImage: "arrow.up.right")
                 }

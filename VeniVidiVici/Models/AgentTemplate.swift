@@ -22,7 +22,7 @@ struct AgentTemplate: Identifiable {
             species: species,
             hue: hue,
             accentHue: accentHue,
-            engine: .claude,
+            engine: .preferred,
             model: "",
             brainAccess: brainAccess,
             folders: folders.filter(existingFolders.contains)

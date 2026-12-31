@@ -14,7 +14,7 @@ enum BrainFolder {
             panel.directoryURL = URL(fileURLWithPath: settings.vaultPath)
         }
         if panel.runModal() == .OK, let url = panel.url {
-            settings.vaultPath = url.path
+            settings.connect(url)
         }
     }
 
@@ -33,7 +33,7 @@ enum BrainFolder {
         } catch {
             return false
         }
-        settings.vaultPath = url.path
+        settings.connect(url)
         NSWorkspace.shared.activateFileViewerSelecting([url])
         return true
     }

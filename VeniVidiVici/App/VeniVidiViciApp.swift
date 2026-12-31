@@ -389,11 +389,15 @@ struct RootView: View {
 /// `-preview squad|editor|settings|chat|table|search`, optionally with `-previewAgent 2 -previewMessage "..."`,
 /// `-previewPopover history|writes|rename|edit`, `-previewBottom YES`, `-previewActions YES`, `-previewAttach /file`,
 /// `-previewHandover 1`, `-previewQuery "..."`, `-previewSeats 0,2`, `-previewSummary 1`, `-previewRestore YES`,
-/// `-previewNoEngines YES`, `-previewReopen YES`, and `-dataFolder /path` to keep the real squad out of it.
+/// `-previewNoEngines YES`, `-previewReopen YES`, `-previewConnect /folder` to connect a Second Brain as the
+/// panel would, and `-dataFolder /path` to keep the real squad out of it.
 @MainActor
 enum Preview {
     static func apply(navigation: Navigation, store: AgentStore, settings: AppSettings) {
         let defaults = UserDefaults.standard
+        if let folder = defaults.string(forKey: "previewConnect") {
+            settings.connect(URL(fileURLWithPath: folder, isDirectory: true))
+        }
         guard let screen = defaults.string(forKey: "preview") else { return }
         navigation.showingSplash = false
         Task {

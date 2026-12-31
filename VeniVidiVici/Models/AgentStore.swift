@@ -218,6 +218,11 @@ final class AgentStore: ObservableObject {
         agent.routine?.lastRun = nil
         let lowered = agent.brainAccess == .readWrite
         if lowered { agent.brainAccess = .read }
+        // An engine this copy of the app cannot use gives way to one it can; the editor then picks a model.
+        if !EngineKind.available.contains(agent.engine) {
+            agent.engine = .preferred
+            agent.model = ""
+        }
         // The model's name is handed to the engine as it is: it must look like a name.
         if agent.model.hasPrefix("-") || agent.model.contains(where: \.isWhitespace) { agent.model = "" }
         agent.folders = agent.folders.filter { !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("/") }

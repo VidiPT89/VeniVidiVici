@@ -522,6 +522,21 @@ final class SemanticSearchTests: XCTestCase {
         XCTAssertNil(OllamaEngine.embeddingModel(among: [], chosen: "bge-m3:latest"))
     }
 
+    func testAPassToAFolderStillOpensItLater() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-pass-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pass = try XCTUnwrap(Sandbox.pass(to: folder))
+        let found = try XCTUnwrap(Sandbox.folder(for: pass))
+        XCTAssertEqual(found.url.resolvingSymlinksInPath().path, folder.resolvingSymlinksInPath().path)
+        XCTAssertNil(found.renewed)
+        XCTAssertNil(Sandbox.folder(for: Data("not a pass".utf8)))
+        // Outside the sandbox nothing is closed: every engine is there, and a new agent starts on Claude Code.
+        XCTAssertFalse(Sandbox.on)
+        XCTAssertEqual(EngineKind.available, [.claude, .ollama])
+        XCTAssertEqual(Agent.blank().engine, .claude)
+    }
+
     func testOnlyRareWordsPushANoteUp() throws {
         let vault = FileManager.default.temporaryDirectory.appendingPathComponent("vvv-push-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)

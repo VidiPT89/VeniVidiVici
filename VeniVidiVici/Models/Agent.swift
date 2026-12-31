@@ -15,6 +15,11 @@ enum EngineKind: String, Codable, CaseIterable, Identifiable {
         case .ollama: return "Ollama"
         }
     }
+
+    /// The engines this copy of the app can use: in the sandbox it cannot run Claude Code.
+    static var available: [EngineKind] { Sandbox.on ? [.ollama] : allCases }
+    /// The engine a new agent starts with.
+    static var preferred: EngineKind { Sandbox.on ? .ollama : .claude }
 }
 
 enum BrainAccess: String, Codable, CaseIterable, Identifiable {
@@ -51,7 +56,7 @@ struct Agent: Identifiable, Codable, Equatable {
             species: Species.allCases.randomElement() ?? .blob,
             hue: hue,
             accentHue: (hue + Double.random(in: 0.3...0.6)).truncatingRemainder(dividingBy: 1),
-            engine: .claude,
+            engine: .preferred,
             model: "",
             brainAccess: .read,
             folders: []
