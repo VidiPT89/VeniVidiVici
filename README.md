@@ -85,7 +85,7 @@ cd VeniVidiVici
 scripts/install.sh
 ```
 
-`scripts/install.sh` builds the app, installs it in `/Applications` (replacing an older copy) and opens it. To build without installing, run `scripts/build-app.sh` and open `build/VeniVidiVici.app`. The app uses an ad hoc local signature; distribution outside your own Mac requires a Developer ID.
+`scripts/install.sh` builds the app, installs it in `/Applications` (replacing an older copy) and opens it. To build without installing, run `scripts/build-app.sh` and open `build/VeniVidiVici.app`. Without a Developer ID certificate the app gets an ad hoc local signature, good for the Mac that built it. With one in the keychain, `scripts/build-app.sh` signs the app for other Macs and `scripts/notarize.sh` has Apple notarise it; what each needs is written at the top of that script.
 
 For development, run `xcodegen generate` and open `VeniVidiVici.xcodeproj`.
 
