@@ -394,7 +394,7 @@ struct RootView: View {
 /// `-previewPopover history|writes|rename|edit`, `-previewBottom YES`, `-previewActions YES`, `-previewAttach /file`,
 /// `-previewHandover 1`, `-previewQuery "..."`, `-previewSeats 0,2`, `-previewSummary 1`, `-previewRestore YES`,
 /// `-previewNoEngines YES`, `-previewReopen YES`, `-previewConnect /folder` to connect a Second Brain as the
-/// panel would, and `-dataFolder /path` to keep the real squad out of it.
+/// panel would, `-previewSize 1440x900` for a window of that size, and `-dataFolder /path` to keep the real squad out of it.
 @MainActor
 enum Preview {
     static func apply(navigation: Navigation, store: AgentStore, settings: AppSettings) {
@@ -407,6 +407,11 @@ enum Preview {
         Task {
             // Sheets need the window to be on screen first.
             try? await Task.sleep(for: .seconds(0.8))
+            let size = (defaults.string(forKey: "previewSize") ?? "").split(separator: "x").compactMap { Double($0) }
+            if size.count == 2, let window = NSApp.windows.first(where: \.canBecomeMain) {
+                let top = window.screen.map { Double($0.visibleFrame.maxY) } ?? size[1]
+                window.setFrame(NSRect(x: 0, y: top - size[1], width: size[0], height: size[1]), display: true)
+            }
             open(screen, navigation: navigation, store: store, settings: settings)
         }
     }
