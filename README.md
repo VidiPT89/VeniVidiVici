@@ -87,6 +87,8 @@ scripts/install.sh
 
 `scripts/install.sh` builds the app, installs it in `/Applications` (replacing an older copy) and opens it. To build without installing, run `scripts/build-app.sh` and open `build/VeniVidiVici.app`. Without a Developer ID certificate the app gets an ad hoc local signature, good for the Mac that built it. With one in the keychain, `scripts/build-app.sh` signs the app for other Macs and `scripts/notarize.sh` has Apple notarise it; what each needs is written at the top of that script.
 
+`scripts/archive-store.sh` archives the same code for the Mac App Store, signed with `Store/VeniVidiVici.entitlements`, which closes the app in a sandbox. Closed in it, the app cannot run a program installed elsewhere on the Mac, so it offers Ollama agents only, keeps its way into the Second Brain folder you choose, and leaves updates to the store.
+
 For development, run `xcodegen generate` and open `VeniVidiVici.xcodeproj`.
 
 ## 📖 Usage
@@ -131,6 +133,8 @@ With an embedding model installed in Ollama (`ollama pull bge-m3`), the first qu
 - Attached files are read by the app and handed over as text, or as a scaled-down copy for pictures. The agent gets no access to the place they came from.
 
 ### Where data is kept
+
+What the app does with your data, in full: [PRIVACY.md](PRIVACY.md).
 
 Agents and conversations are stored in `~/Library/Application Support/VeniVidiVici/`. Pictures attached to messages are in its `pictures` folder and leave with their conversation. What Ollama agents learned about the notes is in its `index` folder, as numbers only; it can be deleted at any time, and the app removes by itself what was not used for 60 days. Copies of changed notes are in its `backups` folder and are cleared after 30 days.
 
