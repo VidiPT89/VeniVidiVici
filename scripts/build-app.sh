@@ -15,8 +15,8 @@ cp -R build/DerivedData/Build/Products/Release/VeniVidiVici.app build/VeniVidiVi
 # Debug symbols carry the paths of the machine that built the app: leave them out, then sign again.
 strip -S -x build/VeniVidiVici.app/Contents/MacOS/VeniVidiVici 2>/dev/null
 
-# With a Developer ID certificate in the keychain the app is signed for other Macs, ready to be notarised
-# by scripts/notarize.sh. Without one it gets a local signature, good for the Mac that built it.
+# With a Developer ID certificate in the keychain the app is signed with it. Without one it gets a local
+# signature, good for the Mac that built it. For a copy other Macs open without a warning: scripts/notarize.sh.
 identity=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application/ { print $2; exit }')
 if [[ -n "$identity" ]]; then
   codesign --force --options runtime --timestamp --sign "$identity" build/VeniVidiVici.app

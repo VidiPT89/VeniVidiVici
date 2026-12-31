@@ -75,7 +75,7 @@
 
 Get `VeniVidiVici.zip` from the [latest release](https://github.com/VidiPT89/VeniVidiVici/releases/latest), unzip it and move **VeniVidiVici** to the Applications folder.
 
-The app is not notarised by Apple, so macOS blocks it the first time. Open it once, then go to **System Settings**, **Privacy & Security**, and choose **Open Anyway**.
+The app is signed with a Developer ID and notarised by Apple, so it opens like any other app. Versions before 1.11.2 were not: macOS blocks those the first time, until you choose **Open Anyway** in **System Settings**, **Privacy & Security**.
 
 ### Build from source
 
@@ -85,7 +85,7 @@ cd VeniVidiVici
 scripts/install.sh
 ```
 
-`scripts/install.sh` builds the app, installs it in `/Applications` (replacing an older copy) and opens it. To build without installing, run `scripts/build-app.sh` and open `build/VeniVidiVici.app`. Without a Developer ID certificate the app gets an ad hoc local signature, good for the Mac that built it. With one in the keychain, `scripts/build-app.sh` signs the app for other Macs and `scripts/notarize.sh` has Apple notarise it; what each needs is written at the top of that script.
+`scripts/install.sh` builds the app, installs it in `/Applications` (replacing an older copy) and opens it. To build without installing, run `scripts/build-app.sh` and open `build/VeniVidiVici.app`. Without a Developer ID certificate in the keychain the app gets an ad hoc local signature, good for the Mac that built it. `scripts/notarize.sh` builds the app signed with a Developer ID and has Apple notarise it, for other Macs; what it needs is written at the top of the script.
 
 `scripts/archive-store.sh` archives the same code for the Mac App Store, signed with `Store/VeniVidiVici.entitlements`, which closes the app in a sandbox. Closed in it, the app cannot run a program installed elsewhere on the Mac, so it offers Ollama agents only, keeps its way into the Second Brain folder you choose, and leaves updates to the store.
 
